@@ -3,7 +3,7 @@ import { adminPermissions, PERMISSIONS_VERSION } from '../lib/auth'
 import type { AppSettings, AppUser, CreditAccount, CreditPayment, Customer, Partner, Product, Quote, Sale, SaleReturn, Supplier } from '../types'
 import { ensureCatalog } from './catalog'
 import { db, DEFAULT_SETTINGS, getSettings } from './database'
-import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
+import { ensureLocalNegocio, getNegocioId, resolveRemoteNegocio, setNegocioId } from '../lib/negocio'
 
 type Row = Record<string, unknown>
 
@@ -39,20 +39,73 @@ async function mergedStock(productId: number, remoteStock: number): Promise<numb
 async function fetchTable(table: string): Promise<Row[]> {
   const supabase = getSupabase()
   if (!supabase) return []
-  const negocioId = await getNegocioId()
-  if (!negocioId) return []
-  const filtered = await supabase.from(table).select('*').eq('negocio_id', negocioId)
-  if (!filtered.error) {
-    return ((filtered.data ?? []) as Row[]).filter((row) => !row.negocio_id || text(row.negocio_id) === negocioId)
+  let negocioId = await getNegocioId()
+  if (!negocioId) {
+    negocioId = await resolveRemoteNegocio()
+    if (negocioId) await setNegocioId(negocioId)
   }
-  if (filtered.error.code === 'PGRST204' || filtered.error.code === '42703') {
-    const localData = (await db.products.count()) + (await db.sales.count()) + (await db.users.count())
-    if (localData === 0) return []
-    const { data, error } = await supabase.from(table).select('*')
-    if (error) return []
-    return (data ?? []) as Row[]
+  if (negocioId) {
+    const filtered = await supabase.from(table).select('*').eq('negocio_id', negocioId)
+    if (!filtered.error) {
+      return ((filtered.data ?? []) as Row[]).filter((row) => !row.negocio_id || text(row.negocio_id) === negocioId)
+    }
+    if (filtered.error.code !== 'PGRST204' && filtered.error.code !== '42703') return []
   }
-  return []
+  const { data, error } = await supabase.from(table).select('*')
+  if (error) return []
+  const rows = (data ?? []) as Row[]
+  if (!negocioId) return rows
+  return rows.filter((row) => !row.negocio_id || text(row.negocio_id) === negocioId)
+}
+
+export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
+  const localId = num(row.local_id, 0) || undefined
+  const username = text(row.username).toLowerCase()
+  if (!username) return undefined
+  const email = text(row.email).toLowerCase()
+  const existing = (email ? await db.users.filter((user) => (user.email ?? '').toLowerCase() === email).first() : undefined)
+    ?? (localId ? await db.users.get(localId) : undefined)
+    ?? await db.users.where('username').equals(username).first()
+  const role = text(row.role) === 'admin' ? 'admin' : 'employee'
+  const remotePinHash = text(row.pin_hash)
+  const remotePinSalt = text(row.pin_salt)
+  const record: AppUser = {
+    name: text(row.name) || username,
+    username,
+    pinSalt: existing?.pinSalt || remotePinSalt,
+    pinHash: existing?.pinHash || remotePinHash,
+    pinLength: existing?.pinLength ?? (num(row.pin_length) === 6 ? 6 : num(row.pin_length) === 4 ? 4 : undefined),
+    needsLocalPin: !(existing?.pinHash || remotePinHash),
+    debeCambiarPassword: Boolean(row.debe_cambiar_password),
+    deviceReady: existing?.deviceReady ?? false,
+    role,
+    roleId: row.role_id == null ? undefined : num(row.role_id),
+    roleName: text(row.role_name) || undefined,
+    primaryAdmin: Boolean(row.primary_admin) || role === 'admin',
+    phone: text(row.phone) || undefined,
+    address: text(row.address) || undefined,
+    email: email || undefined,
+    emailNotifications: Boolean(row.email_notifications),
+    negocioId: text(row.negocio_id) || existing?.negocioId,
+    extraRoleIds: Array.isArray(row.extra_role_ids) ? row.extra_role_ids.map((item) => num(item)).filter((item) => item > 0) : undefined,
+    permissions: Array.isArray(row.permissions) ? (row.permissions as AppUser['permissions']) : role === 'admin' ? adminPermissions(true) : [],
+    permissionsVersion: PERMISSIONS_VERSION,
+    active: row.active !== false,
+    createdAt: existing?.createdAt ?? stamp(row.created_at),
+    syncStatus: 'synced',
+    passwordSalt: existing?.passwordSalt,
+    passwordHash: existing?.passwordHash,
+  }
+  if (existing?.id) {
+    await db.users.put({ ...record, id: existing.id })
+    return db.users.get(existing.id)
+  }
+  if (localId && localId > 0 && !(await db.users.get(localId))) {
+    await db.users.put({ ...record, id: localId })
+    return db.users.get(localId)
+  }
+  const id = await db.users.add(record)
+  return db.users.get(id as number)
 }
 
 async function putByLocalId<T extends { id?: number }>(
@@ -75,59 +128,16 @@ export async function pullCloudData(): Promise<number> {
   const session = await supabase.auth.getSession()
   if (!session.data.session) return 0
   await ensureLocalNegocio()
+  if (!(await getNegocioId())) {
+    const remote = await resolveRemoteNegocio()
+    if (remote) await setNegocioId(remote)
+  }
 
   let pulled = 0
   const users = await fetchTable('users')
   for (const row of users) {
-    const localId = num(row.local_id, 0) || undefined
-    const username = text(row.username).toLowerCase()
-    if (!username) continue
-    const existing = localId ? await db.users.get(localId) : await db.users.where('username').equals(username).first()
-    if (existing?.pinHash && !existing.needsLocalPin) {
-      if (existing.id) {
-        await db.users.update(existing.id, {
-          name: text(row.name) || existing.name,
-          email: text(row.email) || existing.email,
-          phone: text(row.phone) || existing.phone,
-          active: row.active !== false,
-          debeCambiarPassword: Boolean(row.debe_cambiar_password) || existing.debeCambiarPassword,
-          syncStatus: existing.syncStatus === 'pending' ? 'pending' : 'synced',
-        })
-      }
-      pulled += 1
-      continue
-    }
-    const role = text(row.role) === 'admin' ? 'admin' : 'employee'
-    const remotePinHash = text(row.pin_hash)
-    const remotePinSalt = text(row.pin_salt)
-    const record: AppUser = {
-      name: text(row.name) || username,
-      username,
-      pinSalt: existing?.pinSalt || remotePinSalt,
-      pinHash: existing?.pinHash || remotePinHash,
-      pinLength: existing?.pinLength ?? (num(row.pin_length) === 6 ? 6 : num(row.pin_length) === 4 ? 4 : undefined),
-      needsLocalPin: !(existing?.pinHash || remotePinHash),
-      debeCambiarPassword: Boolean(row.debe_cambiar_password),
-      deviceReady: false,
-      role,
-      roleId: row.role_id == null ? undefined : num(row.role_id),
-      roleName: text(row.role_name) || undefined,
-      primaryAdmin: Boolean(row.primary_admin) || role === 'admin',
-      phone: text(row.phone) || undefined,
-      address: text(row.address) || undefined,
-      email: text(row.email) || undefined,
-      emailNotifications: Boolean(row.email_notifications),
-      negocioId: text(row.negocio_id) || undefined,
-      extraRoleIds: Array.isArray(row.extra_role_ids) ? row.extra_role_ids.map((item) => num(item)).filter((item) => item > 0) : undefined,
-      permissions: Array.isArray(row.permissions) ? (row.permissions as AppUser['permissions']) : role === 'admin' ? adminPermissions(true) : [],
-      permissionsVersion: PERMISSIONS_VERSION,
-      active: row.active !== false,
-      createdAt: stamp(row.created_at),
-      syncStatus: 'synced',
-    }
-    if (existing?.id) await db.users.put({ ...record, id: existing.id, pinSalt: existing.pinSalt || record.pinSalt, pinHash: existing.pinHash || record.pinHash, needsLocalPin: !(existing.pinHash || record.pinHash), pinLength: existing.pinLength ?? record.pinLength, deviceReady: existing.deviceReady ?? false, passwordSalt: existing.passwordSalt, passwordHash: existing.passwordHash })
-    else await putByLocalId(db.users, localId, record)
-    pulled += 1
+    const saved = await upsertCloudUser(row)
+    if (saved) pulled += 1
   }
 
   const products = await fetchTable('products')

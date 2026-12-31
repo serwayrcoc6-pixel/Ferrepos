@@ -53,10 +53,33 @@ export async function resolveCloudEmail(login: string, localEmail?: string | nul
   if (localEmail?.includes('@')) return localEmail.trim().toLowerCase()
   const supabase = getSupabase()
   if (supabase) {
+    const byUsername = await supabase.rpc('get_email_by_username', { username: trimmed.toLowerCase() })
+    if (!byUsername.error && typeof byUsername.data === 'string' && byUsername.data.includes('@')) return byUsername.data.toLowerCase()
     const { data, error } = await supabase.rpc('resolve_login_email', { login: trimmed.toLowerCase() })
     if (!error && typeof data === 'string' && data.includes('@')) return data.toLowerCase()
   }
   throw new Error('No encontramos ese usuario. Escribe el correo de la cuenta o actualiza el esquema de Supabase.')
+}
+
+export async function fetchLoginProfile(email?: string, login?: string): Promise<Record<string, unknown> | undefined> {
+  const supabase = getSupabase()
+  if (!supabase) return undefined
+  const rpc = await supabase.rpc('get_login_profile')
+  if (!rpc.error && rpc.data && typeof rpc.data === 'object' && !Array.isArray(rpc.data)) {
+    return rpc.data as Record<string, unknown>
+  }
+  const session = await supabase.auth.getSession()
+  const sessionEmail = (email || session.data.session?.user.email || '').trim().toLowerCase()
+  if (sessionEmail) {
+    const byEmail = await supabase.from('users').select('*').ilike('email', sessionEmail).limit(1)
+    if (byEmail.data?.[0]) return byEmail.data[0] as Record<string, unknown>
+  }
+  const username = (login || '').trim().toLowerCase()
+  if (username && !username.includes('@')) {
+    const byUsername = await supabase.from('users').select('*').ilike('username', username).limit(1)
+    if (byUsername.data?.[0]) return byUsername.data[0] as Record<string, unknown>
+  }
+  return undefined
 }
 
 export async function signInCloud(login: string, password: string, localEmail?: string | null): Promise<string> {

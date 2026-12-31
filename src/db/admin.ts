@@ -1,8 +1,8 @@
 import { db, enqueueSync, getSettings } from './database'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
-import { claimSyncMembership, cleanPassword, createNegocio, getCloudIdentity, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
-import { pullCloudData } from './cloudPull'
-import { getNegocioId, newNegocioId, assertSameNegocio, resolveRemoteNegocio, stampLocalNegocio, ensureLocalNegocio } from '../lib/negocio'
+import { claimSyncMembership, cleanPassword, createNegocio, fetchLoginProfile, getCloudIdentity, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
+import { pullCloudData, upsertCloudUser } from './cloudPull'
+import { getNegocioId, newNegocioId, assertSameNegocio, resolveRemoteNegocio, stampLocalNegocio, ensureLocalNegocio, setNegocioId } from '../lib/negocio'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
 import { productLabel } from '../lib/sizes'
 import { adminPermissions, cleanAccessPin, effectivePermissions, hashPin, idleLockMinutes, newSalt, normalizePermissions, PERMISSIONS_VERSION, RESET_PERMISSION, pinHashNeedsUpgrade, verifyPin, type IdleLockMinutes } from '../lib/auth'
@@ -446,19 +446,35 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
   if (isSupabaseConfigured() && navigator.onLine) {
     const email = await signInCloud(login, password, local?.email)
     cloudOk = true
-    await claimSyncMembership()
-    const remoteNegocio = await resolveRemoteNegocio(email)
-    if (remoteNegocio) await assertSameNegocio(remoteNegocio)
-    else await ensureLocalNegocio()
+    try {
+      await claimSyncMembership()
+    } catch {
+      // El perfil SECURITY DEFINER puede resolver el negocio aunque falle el claim antiguo.
+    }
+    const profile = await fetchLoginProfile(email, login)
+    if (profile) await upsertCloudUser(profile)
+    const remoteNegocio = (typeof profile?.negocio_id === 'string' && profile.negocio_id) || (await resolveRemoteNegocio(email))
+    if (remoteNegocio) {
+      await assertSameNegocio(remoteNegocio)
+      await setNegocioId(remoteNegocio)
+    } else {
+      await ensureLocalNegocio()
+    }
     await pullCloudData()
     local = (await findLocalUserByEmail(email)) ?? (await findLocalUserByLogin(login)) ?? local
+    if (local?.id && remoteNegocio && local.negocioId !== remoteNegocio) {
+      await db.users.update(local.id, { negocioId: remoteNegocio })
+      local = { ...local, negocioId: remoteNegocio }
+    }
   } else {
     await ensureLocalNegocio()
   }
   const localPasswordOk = Boolean(local?.passwordHash && local.passwordSalt && (await verifyPin(password, local.passwordSalt, local.passwordHash)))
   if (!cloudOk && !localPasswordOk) rejectLogin('Usuario, contraseña o PIN incorrecto.')
-  if (!local?.active || !local.id) rejectLogin('Usuario, contraseña o PIN incorrecto.')
-  if (!local.pinHash || !(await verifyPin(pin, local.pinSalt, local.pinHash))) rejectLogin('Usuario, contraseña o PIN incorrecto.')
+  if (!local?.active || !local.id) {
+    throw new Error(cloudOk ? 'La cuenta entró a la nube, pero no se pudo descargar el perfil de este negocio. Actualiza el esquema de Supabase e inténtalo de nuevo.' : 'Usuario, contraseña o PIN incorrecto.')
+  }
+  if (!local.pinHash || !(await verifyPin(pin.trim(), local.pinSalt, local.pinHash))) rejectLogin('Usuario, contraseña o PIN incorrecto.')
   if (!local.passwordHash) {
     const passwordSalt = newSalt()
     const passwordHash = await hashPin(password, passwordSalt)

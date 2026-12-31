@@ -59,18 +59,43 @@ export async function stampLocalNegocio(negocioId: string): Promise<void> {
   })
 }
 
+function asId(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
 export async function resolveRemoteNegocio(email?: string): Promise<string | undefined> {
   const supabase = getSupabase()
   if (!supabase) return undefined
+  const session = await supabase.auth.getSession()
+  const uid = session.data.session?.user.id
+  const sessionEmail = (email || session.data.session?.user.email || '').trim().toLowerCase()
+
   const mine = await supabase.rpc('my_negocio_id')
-  if (!mine.error && typeof mine.data === 'string' && mine.data) return mine.data
-  if (email) {
-    const { data } = await supabase.from('users').select('negocio_id').eq('email', email).limit(1)
-    const remote = data?.[0] as { negocio_id?: string } | undefined
-    if (remote?.negocio_id) return remote.negocio_id
+  if (!mine.error && asId(mine.data)) return asId(mine.data)
+
+  const profile = await supabase.rpc('get_login_profile')
+  if (!profile.error && profile.data && typeof profile.data === 'object' && !Array.isArray(profile.data)) {
+    const fromProfile = asId((profile.data as { negocio_id?: unknown }).negocio_id)
+    if (fromProfile) return fromProfile
   }
+
+  if (uid) {
+    const member = await supabase.from('negocio_miembros').select('negocio_id').eq('user_id', uid).limit(1)
+    const fromMember = asId((member.data?.[0] as { negocio_id?: string } | undefined)?.negocio_id)
+    if (fromMember) return fromMember
+    const syncMember = await supabase.from('sync_members').select('negocio_id').eq('user_id', uid).limit(1)
+    const fromSync = asId((syncMember.data?.[0] as { negocio_id?: string } | undefined)?.negocio_id)
+    if (fromSync) return fromSync
+  }
+
+  if (sessionEmail) {
+    const { data } = await supabase.from('users').select('negocio_id').ilike('email', sessionEmail).limit(1)
+    const remote = asId((data?.[0] as { negocio_id?: string } | undefined)?.negocio_id)
+    if (remote) return remote
+  }
+
   const ensured = await supabase.rpc('ensure_negocio')
-  if (!ensured.error && typeof ensured.data === 'string' && ensured.data) return ensured.data
+  if (!ensured.error && asId(ensured.data)) return asId(ensured.data)
   return undefined
 }
 

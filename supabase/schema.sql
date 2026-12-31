@@ -1058,5 +1058,132 @@ grant execute on function public.ensure_negocio() to authenticated;
 grant execute on function public.apply_stock_delta(uuid, text, numeric) to authenticated;
 grant execute on function public.claim_sync_membership() to authenticated;
 
+-- Login en dispositivo limpio: resolver correo, membresía y perfil sin depender de IndexedDB.
+create table if not exists public.negocio_miembros (
+  user_id uuid primary key,
+  negocio_id uuid not null,
+  email text,
+  created_at timestamptz not null default now()
+);
+alter table public.negocio_miembros enable row level security;
+revoke all on table public.negocio_miembros from anon;
+
+insert into public.negocio_miembros (user_id, negocio_id)
+select member.user_id, member.negocio_id
+from public.sync_members member
+where member.negocio_id is not null
+on conflict (user_id) do update set negocio_id = excluded.negocio_id;
+
+create or replace function public.current_negocio_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    (select negocio_id from public.negocio_miembros where user_id = auth.uid()),
+    (select negocio_id from public.sync_members where user_id = auth.uid()),
+    (select negocio_id from public.users where email is not null and lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')) limit 1)
+  );
+$$;
+
+create or replace function public.get_email_by_username(username text)
+returns text
+language sql
+security definer
+set search_path = public
+as $$
+  select email
+  from public.users
+  where email is not null
+    and lower(users.username) = lower(trim(username))
+  limit 1;
+$$;
+
+create or replace function public.get_login_profile()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  profile public.users%rowtype;
+  assigned uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para descargar el perfil.';
+  end if;
+  select * into profile
+  from public.users
+  where email is not null
+    and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  limit 1;
+  if profile.id is null then
+    select * into profile
+    from public.users
+    where lower(username) = lower(coalesce(auth.jwt() -> 'user_metadata' ->> 'username', ''))
+    limit 1;
+  end if;
+  if profile.id is null then
+    return null;
+  end if;
+  assigned := coalesce(profile.negocio_id, public.current_negocio_id());
+  if assigned is null then
+    assigned := public.ensure_negocio();
+    select * into profile from public.users where id = profile.id;
+    assigned := coalesce(profile.negocio_id, assigned);
+  end if;
+  insert into public.sync_members (user_id, negocio_id) values (auth.uid(), assigned)
+  on conflict (user_id) do update set negocio_id = coalesce(public.sync_members.negocio_id, excluded.negocio_id);
+  insert into public.negocio_miembros (user_id, negocio_id, email) values (auth.uid(), assigned, profile.email)
+  on conflict (user_id) do update set negocio_id = excluded.negocio_id, email = excluded.email;
+  return to_jsonb(profile) || jsonb_build_object('negocio_id', assigned);
+end;
+$$;
+
+create or replace function public.claim_sync_membership()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  assigned uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para sincronizar.';
+  end if;
+  assigned := public.current_negocio_id();
+  if assigned is null then
+    select negocio_id into assigned
+    from public.users
+    where email is not null
+      and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    limit 1;
+  end if;
+  insert into public.sync_members (user_id, negocio_id) values (auth.uid(), assigned)
+  on conflict (user_id) do update set negocio_id = coalesce(public.sync_members.negocio_id, excluded.negocio_id);
+  if assigned is not null then
+    insert into public.negocio_miembros (user_id, negocio_id, email)
+    values (auth.uid(), assigned, auth.jwt() ->> 'email')
+    on conflict (user_id) do update set negocio_id = excluded.negocio_id, email = excluded.email;
+  end if;
+end;
+$$;
+
+drop policy if exists "ferrepos negocio miembros read" on public.negocio_miembros;
+create policy "ferrepos negocio miembros read" on public.negocio_miembros
+  for select to authenticated
+  using (user_id = auth.uid() or negocio_id = public.current_negocio_id());
+
+revoke all on function public.get_email_by_username(text) from public;
+revoke all on function public.get_login_profile() from public;
+grant execute on function public.get_email_by_username(text) to anon, authenticated;
+grant execute on function public.get_login_profile() to authenticated;
+grant execute on function public.claim_sync_membership() to authenticated;
+grant execute on function public.current_negocio_id() to authenticated;
+grant execute on function public.my_negocio_id() to authenticated;
+
 -- Después de crear tu usuario en Authentication, autoriza su sincronización:
 -- insert into public.sync_members (user_id) values ('UUID-DEL-USUARIO');
