@@ -1,0 +1,75 @@
+name: Release Windows
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - package.json
+      - src/version.json
+
+permissions:
+  contents: write
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.version.outputs.changed }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: version
+        run: |
+          prev_pkg=$(git show HEAD^:package.json | jq -r .version)
+          curr_pkg=$(jq -r .version package.json)
+          prev_app=$(git show HEAD^:src/version.json | jq -r .version)
+          curr_app=$(jq -r .version src/version.json)
+          if [ "$prev_pkg" = "$curr_pkg" ] && [ "$prev_app" = "$curr_app" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "version=$curr_pkg" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: detect
+    if: needs.detect.outputs.changed == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+      - name: Build Windows installer
+        run: npm run electron:build
+        env:
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "${{ needs.detect.outputs.version }}"
+          $tag = "v$version"
+          $notes = "Instalador de Windows de FerrePOS $version."
+          $files = @(
+            (Get-Item "release\FerrePOS-Setup-*.exe").FullName,
+            (Get-Item "release\FerrePOS-Setup-*.exe.blockmap").FullName,
+            (Resolve-Path "release\latest.yml").Path
+          )
+          $existing = gh release view $tag --json tagName --jq .tagName 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "FerrePOS $version" --notes $notes --latest
+          }

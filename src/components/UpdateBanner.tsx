@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { useAppUpdate } from '../hooks/useAppUpdate'
 import { applyAppUpdate } from '../lib/appUpdate'
+import { getDesktop } from '../lib/desktop'
 
 export function UpdateBanner() {
   const ready = useAppUpdate()
+  const desktop = Boolean(getDesktop())
   const [busy, setBusy] = useState(false)
   if (!ready) return null
   return (
@@ -14,11 +16,11 @@ export function UpdateBanner() {
         disabled={busy}
         onClick={() => {
           setBusy(true)
-          void applyAppUpdate()
+          void applyAppUpdate().catch(() => setBusy(false))
         }}
         className="rounded-full bg-cyan-400 px-2.5 py-1 text-xs font-semibold text-slate-950 disabled:opacity-60"
       >
-        {busy ? 'Actualizando…' : 'Actualizar ahora'}
+        {busy ? 'Descargando…' : desktop ? 'Descargar e instalar actualización' : 'Actualizar ahora'}
       </button>
     </div>
   )

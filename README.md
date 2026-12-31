@@ -106,9 +106,9 @@ Para generar el instalador `.exe` (NSIS) en la carpeta `release/`:
 npm run electron:build
 ```
 
-La app de escritorio abre maximizada, guarda los datos en IndexedDB del equipo y, cuando el Punto de Venta pide imprimir, envía el ticket a la impresora térmica sin el cuadro de diálogo. `electron-updater` revisa en segundo plano las publicaciones de GitHub `serwayrcoc6-pixel/Ferrepos` y muestra el aviso “Nueva versión disponible” antes de instalar. La actualización reemplaza el programa y conserva los datos locales.
+La app de escritorio abre maximizada, guarda los datos en IndexedDB del equipo y, cuando el Punto de Venta pide imprimir, envía el ticket a la impresora térmica sin el cuadro de diálogo. Al abrir, y cada 15 minutos, `electron-updater` revisa los Releases de GitHub `serwayrcoc6-pixel/Ferrepos`. Si hay una versión nueva muestra el aviso “Nueva versión disponible” con el botón “Descargar e instalar actualización”. La actualización reemplaza el programa y conserva los datos locales.
 
-Para que el instalador detecte versiones nuevas, publica un Release en ese repositorio con el `.exe` y los archivos `latest.yml` que genera `electron-builder`.
+Un push a `main` que cambie la versión de `package.json` o `src/version.json` ejecuta `.github/workflows/release.yml`: compila el instalador con `npm run electron:build` y publica el `.exe` y `latest.yml` en un Release. En el repositorio hay que definir los secretos `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`.
 
 ## Modo sin internet
 

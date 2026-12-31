@@ -5,7 +5,7 @@ const path = require('node:path')
 
 const APP_SCHEME = 'ferrepos'
 const DEV_URL = process.env.VITE_DEV_SERVER_URL || 'http://127.0.0.1:4177'
-const UPDATE_CHECK_MS = 60 * 60 * 1000
+const UPDATE_CHECK_MS = 15 * 60 * 1000
 const THERMAL_PRINTER = /pos|thermal|ticket|epson|star|bixolon|xprinter|rongta|xp-|tm-/i
 
 const MIME = {
@@ -40,6 +40,7 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow = null
 let updateTimer = null
+let updateDownloaded = false
 
 function distDir() {
   return path.join(app.getAppPath(), 'dist')
@@ -103,12 +104,43 @@ function sendUpdateReady(info) {
 }
 
 function setupAutoUpdater() {
-  autoUpdater.autoDownload = true
+  autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = false
   autoUpdater.allowDowngrade = false
-  autoUpdater.on('update-downloaded', (info) => sendUpdateReady(info))
+  autoUpdater.on('update-available', (info) => sendUpdateReady(info))
+  autoUpdater.on('update-downloaded', (info) => {
+    updateDownloaded = true
+    sendUpdateReady(info)
+  })
   autoUpdater.on('error', (error) => {
     console.error('No se pudo revisar la actualización de FerrePOS.', error)
+  })
+}
+
+function downloadAndInstall() {
+  return new Promise((resolve, reject) => {
+    if (updateDownloaded) {
+      autoUpdater.quitAndInstall(false, true)
+      resolve()
+      return
+    }
+    const onDownloaded = () => {
+      cleanup()
+      updateDownloaded = true
+      autoUpdater.quitAndInstall(false, true)
+      resolve()
+    }
+    const onError = (error) => {
+      cleanup()
+      reject(error instanceof Error ? error : new Error('No se pudo descargar la actualización.'))
+    }
+    const cleanup = () => {
+      autoUpdater.off('update-downloaded', onDownloaded)
+      autoUpdater.off('error', onError)
+    }
+    autoUpdater.once('update-downloaded', onDownloaded)
+    autoUpdater.once('error', onError)
+    autoUpdater.downloadUpdate().catch(onError)
   })
 }
 
@@ -183,7 +215,7 @@ function registerIpc() {
   })
 
   ipcMain.handle('install-update', async () => {
-    autoUpdater.quitAndInstall(false, true)
+    await downloadAndInstall()
   })
 }
 
