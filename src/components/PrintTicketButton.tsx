@@ -45,7 +45,7 @@ export function PrintTicketButton({ settings, width, label, className = 'flex-1'
       {message ? (
         <p role={failed ? 'alert' : 'status'} className={`order-last basis-full text-xs sm:col-span-2 ${failed ? 'text-orange-300' : 'text-cyan-200'}`}>
           {message}
-          {failed && message !== DRAWER_SETUP ? <button type="button" className="ml-2 underline" onClick={() => browserPrint()}>Imprimir con el navegador</button> : null}
+          {failed && message !== DRAWER_SETUP ? <button type="button" className="ml-2 underline" onClick={() => void browserPrint()}>Imprimir con el navegador</button> : null}
         </p>
       ) : null}
     </>

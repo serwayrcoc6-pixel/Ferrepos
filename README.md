@@ -90,6 +90,26 @@ npm run build
 npm run preview
 ```
 
+## Aplicación de escritorio para Windows
+
+La versión web y PWA no cambia: Cloudflare Pages sigue usando `npm run build` y la carpeta `dist`.
+
+Para abrir FerrePOS en Electron durante el desarrollo:
+
+```bash
+npm run electron:dev
+```
+
+Para generar el instalador `.exe` (NSIS) en la carpeta `release/`:
+
+```bash
+npm run electron:build
+```
+
+La app de escritorio abre maximizada, guarda los datos en IndexedDB del equipo y, cuando el Punto de Venta pide imprimir, envía el ticket a la impresora térmica sin el cuadro de diálogo. `electron-updater` revisa en segundo plano las publicaciones de GitHub `serwayrcoc6-pixel/Ferrepos` y muestra el aviso “Nueva versión disponible” antes de instalar. La actualización reemplaza el programa y conserva los datos locales.
+
+Para que el instalador detecte versiones nuevas, publica un Release en ese repositorio con el `.exe` y los archivos `latest.yml` que genera `electron-builder`.
+
 ## Modo sin internet
 
 Dexie.js guarda productos, ventas, devoluciones, usuarios, socios, clientes, cotizaciones y la cola de sincronización en IndexedDB. La primera vez se carga un catálogo de ejemplo de ferretería para que puedas cobrar de inmediato.

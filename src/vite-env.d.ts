@@ -9,3 +9,16 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv
 }
+
+interface FerreposDesktopBridge {
+  isDesktop: true
+  printSilent: (options?: { deviceName?: string }) => Promise<void>
+  getPrinters: () => Promise<{ name: string; displayName: string; isDefault: boolean }[]>
+  checkForUpdates: () => Promise<void>
+  installUpdate: () => Promise<void>
+  onUpdateReady: (listener: (info: { version: string }) => void) => () => void
+}
+
+interface Window {
+  ferreposDesktop?: FerreposDesktopBridge
+}

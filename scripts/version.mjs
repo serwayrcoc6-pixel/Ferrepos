@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const FILE = 'src/version.json'
 const MARK = '# ferrepos-version-hook'
-const CODE = /^(src\/|public\/|scripts\/|supabase\/|server\/|functions\/|api\/|index\.html$|vite\.config\.ts$|package\.json$|tsconfig.*\.json$)/
+const CODE = /^(src\/|public\/|scripts\/|supabase\/|server\/|functions\/|api\/|electron\/|index\.html$|vite\.config\.ts$|package\.json$|tsconfig.*\.json$)/
 
 function git(...args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
@@ -24,6 +24,10 @@ function current() {
 
 function write(version) {
   writeFileSync(join(root, FILE), `{ "version": ${version} }\n`)
+  const pkgPath = join(root, 'package.json')
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+  pkg.version = `0.1.${version}`
+  writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
   console.log(`Versión ${String(version).padStart(4, '0')}`)
 }
 

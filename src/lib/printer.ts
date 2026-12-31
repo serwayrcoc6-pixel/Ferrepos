@@ -1,4 +1,5 @@
 import { DEFAULT_PRINTER, type AppSettings, type PrinterConnection, type PrinterSettings, type Sale, type TicketWidth } from '../types'
+import { getDesktop } from './desktop'
 
 interface UsbEndpoint { direction: 'in' | 'out'; type: string; endpointNumber: number }
 interface UsbInterface { interfaceNumber: number; alternate: { interfaceClass: number; endpoints: UsbEndpoint[] } }
@@ -365,12 +366,19 @@ export function installPrintLayout(): () => void {
   }
 }
 
-export function browserPrint(source?: HTMLElement | null): void {
+export async function browserPrint(source?: HTMLElement | null, deviceName?: string): Promise<void> {
   pendingSource = source ?? null
+  preparePrintRoot(pendingSource)
   try {
+    const desktop = getDesktop()
+    if (desktop) {
+      await desktop.printSilent({ deviceName })
+      return
+    }
     window.print()
   } finally {
     pendingSource = null
+    if (getDesktop()) clearPrintRoot()
   }
 }
 
@@ -378,8 +386,9 @@ export async function printTicket(settings: AppSettings, width: TicketWidth, sou
   const printer = { ...DEFAULT_PRINTER, ...settings.printer, ...printerOverride }
   const ticket = source ?? document.getElementById('ticket-print')
   if (printer.connection === 'browser' || !ticket) {
-    browserPrint(ticket)
-    return ''
+    const deviceName = printer.name && printer.name !== DEFAULT_PRINTER.name ? printer.name : undefined
+    await browserPrint(ticket, deviceName)
+    return getDesktop() ? 'Ticket enviado a la impresora.' : ''
   }
   const target = await findConfigured(printer)
   if (!target) throw new Error(`No se encontró ${printer.name}. Conéctala o vuelve a emparejarla en el asistente de impresora.`)

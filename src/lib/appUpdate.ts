@@ -1,4 +1,5 @@
 import { registerSW } from 'virtual:pwa-register'
+import { getDesktop } from './desktop'
 
 const UPDATE_CHECK_MS = 60_000
 
@@ -28,6 +29,15 @@ function watchForUpdates(registration: ServiceWorkerRegistration | undefined) {
 }
 
 export function startAppUpdates() {
+  const desktop = getDesktop()
+  if (desktop) {
+    desktop.onUpdateReady(() => markUpdateReady())
+    void desktop.checkForUpdates()
+    applyUpdate = async () => {
+      await desktop.installUpdate()
+    }
+    return
+  }
   applyUpdate = registerSW({
     immediate: true,
     onNeedRefresh: markUpdateReady,
