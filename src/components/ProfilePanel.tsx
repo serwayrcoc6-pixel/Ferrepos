@@ -7,8 +7,15 @@ import { updateOwnPreferences, updateOwnProfile } from '../db/admin'
 import { getSettings } from '../db/database'
 import { useObjectUrl } from '../hooks/useObjectUrl'
 import { compressProductPhoto } from '../lib/image'
+import { idleLockMinutes, type IdleLockMinutes } from '../lib/auth'
 import { applyTheme, isLightPalette, THEME_OPTIONS } from '../lib/palette'
 import type { AppUser, ThemeMode } from '../types'
+
+const IDLE_OPTIONS: { id: IdleLockMinutes; label: string }[] = [
+  { id: 5, label: 'Pedir PIN tras 5 minutos de inactividad' },
+  { id: 15, label: 'Pedir PIN tras 15 minutos de inactividad' },
+  { id: 0, label: 'No solicitar PIN automático (Desactivado)' },
+]
 
 const THEME_ICONS: Record<ThemeMode, typeof Sun> = { light: Sun, dark: Moon, auto: Sunset, system: Monitor }
 
@@ -51,6 +58,7 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
   const [picked, setPicked] = useState<ThemeMode | undefined>()
   const theme = picked ?? user?.theme ?? settings?.themeMode ?? (isLightPalette(settings?.palette) ? 'light' : 'dark')
   const currentRole = session.roleOptions.find((option) => option.key === session.activeRole)?.label ?? session.baseRole
+  const idleLock = idleLockMinutes(user?.idleLockMinutes)
 
   async function run(task: () => Promise<void>, done: string, fallback: string) {
     setError('')
@@ -184,6 +192,7 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
         <form className="grid content-start gap-3 rounded-2xl bg-white/5 p-3" onSubmit={(event) => { event.preventDefault(); handleContact() }}>
           <p className="flex items-center gap-2 text-sm font-medium"><UserRound className="h-4 w-4 text-cyan-300" />Datos personales</p>
           <Field label="Nombre"><input value={name} onChange={(event) => setName(event.target.value)} className="field" /></Field>
+          <Field label="Nombre de usuario"><input value={user?.username ?? ''} readOnly className="field opacity-70" /></Field>
           <Field label="Teléfono" icon={<Phone className="h-3.5 w-3.5" />}><input value={phone} onChange={(event) => setPhone(event.target.value)} className="field" type="tel" placeholder="55 1234 5678" /></Field>
           <Field label="Correo electrónico" icon={<Mail className="h-3.5 w-3.5" />}><input value={email} onChange={(event) => setEmail(event.target.value)} className="field" type="email" placeholder="nombre@correo.com" /></Field>
           <Field label="Dirección" icon={<MapPin className="h-3.5 w-3.5" />}><textarea value={address} onChange={(event) => setAddress(event.target.value)} className="field" rows={2} placeholder="Calle, número y ciudad" /></Field>
@@ -193,7 +202,25 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
           </label>
           <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-60">Guardar mi cuenta</button>
         </form>
-        {wide ? null : pinForm}
+        <section className="rounded-2xl bg-white/5 p-3">
+          <p className="mb-2 flex items-center gap-2 text-sm font-medium"><ShieldCheck className="h-4 w-4 text-cyan-300" />Seguridad</p>
+          <p className="mb-3 text-xs text-slate-400">El bloqueo pide solo tu PIN y conserva lo que tengas abierto, incluido el carrito.</p>
+          <div className="grid gap-2">
+            {IDLE_OPTIONS.map((option) => (
+              <label key={option.id} className={`flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm ${idleLock === option.id ? 'bg-cyan-400/15 ring-1 ring-cyan-400/50' : 'bg-white/5'}`}>
+                <input
+                  type="radio"
+                  name="idle-lock"
+                  className="sr-only"
+                  checked={idleLock === option.id}
+                  onChange={() => void run(() => updateOwnPreferences({ idleLockMinutes: option.id }), 'Bloqueo por inactividad actualizado.', 'No se pudo guardar el bloqueo.')}
+                />
+                {option.label}
+              </label>
+            ))}
+          </div>
+        </section>
+        {pinForm}
         </div>
       </div>
     </div>

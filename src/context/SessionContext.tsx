@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/database'
-import { loginWithPin } from '../db/admin'
+import { createInitialAdmin, loginWithPin, loginWithQuickPin, loginWithUserId, unlockWithPin } from '../db/admin'
 import { endSession, restoreSession, setActor, startSession } from '../lib/access'
 import { can, effectivePermissions, isAdmin, PERMISSIONS_VERSION, RESET_PERMISSION } from '../lib/auth'
 import { EMPLOYEE_PERMISSIONS, type AppUser, type Permission, type StaffRole } from '../types'
@@ -18,7 +18,13 @@ interface SessionValue {
   user: AppUser | null
   loading: boolean
   login: (username: string, pin: string) => Promise<void>
+  loginUser: (userId: number, pin: string) => Promise<void>
+  loginQuickPin: (pin: string) => Promise<void>
+  createAdmin: (input: { name: string; username: string; phone: string; email: string; pin: string }) => Promise<void>
   logout: () => void
+  locked: boolean
+  lock: () => void
+  unlock: (pin: string) => Promise<void>
   can: (permission: Permission) => boolean
   admin: boolean
   baseRole: string
@@ -46,6 +52,7 @@ function optionsFor(user: AppUser | null, roles: StaffRole[]): ActiveRoleOption[
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [userId, setUserId] = useState<number | null>(null)
+  const [locked, setLocked] = useState(false)
   const [booting, setBooting] = useState(true)
   const [roleKey, setRoleKey] = useState(() => sessionStorage.getItem(ROLE_KEY) ?? '')
   const liveSession = useLiveQuery(async () => {
@@ -86,6 +93,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const baseRole = liveUser ? roleLabel(liveUser) : ''
   const activeRole = selected?.key ?? ''
 
+  async function enter(next: AppUser) {
+    if (!next.id) throw new Error('No se pudo iniciar sesión.')
+    sessionStorage.removeItem(ROLE_KEY)
+    setRoleKey('')
+    setLocked(false)
+    await startSession(next)
+    setUserId(next.id)
+  }
+
   const value = useMemo<SessionValue>(
     () => ({
       user,
@@ -95,26 +111,40 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       baseRole,
       activeRole,
       roleOptions,
+      locked,
       switchRole: (key) => {
         if (key) sessionStorage.setItem(ROLE_KEY, key)
         else sessionStorage.removeItem(ROLE_KEY)
         setRoleKey(key)
       },
       login: async (username, pin) => {
-        const next = await loginWithPin(username, pin)
-        if (!next.id) throw new Error('No se pudo iniciar sesión.')
-        sessionStorage.removeItem(ROLE_KEY)
-        setRoleKey('')
-        await startSession(next)
-        setUserId(next.id)
+        await enter(await loginWithPin(username, pin))
+      },
+      loginUser: async (id, pin) => {
+        await enter(await loginWithUserId(id, pin))
+      },
+      loginQuickPin: async (pin) => {
+        await enter(await loginWithQuickPin(pin))
+      },
+      createAdmin: async (input) => {
+        await enter(await createInitialAdmin(input))
       },
       logout: () => {
         sessionStorage.removeItem(ROLE_KEY)
         setRoleKey('')
+        setLocked(false)
         void endSession().then(() => setUserId(null))
       },
+      lock: () => {
+        if (userId) setLocked(true)
+      },
+      unlock: async (pin) => {
+        if (!userId) throw new Error('Inicia sesión para continuar.')
+        await unlockWithPin(userId, pin)
+        setLocked(false)
+      },
     }),
-    [user, loading, baseRole, activeRole, roleOptions],
+    [user, loading, baseRole, activeRole, roleOptions, locked, userId],
   )
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

@@ -1,7 +1,7 @@
 import { db, enqueueSync, getSettings } from './database'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
 import { productLabel } from '../lib/sizes'
-import { effectivePermissions, hashPin, newSalt, normalizePermissions, PERMISSIONS_VERSION, RESET_PERMISSION, pinHashNeedsUpgrade, verifyPin } from '../lib/auth'
+import { adminPermissions, cleanAccessPin, effectivePermissions, hashPin, idleLockMinutes, newSalt, normalizePermissions, PERMISSIONS_VERSION, RESET_PERMISSION, pinHashNeedsUpgrade, verifyPin, type IdleLockMinutes } from '../lib/auth'
 import { applyTax, effectiveTaxRate } from '../lib/tax'
 import { roundMoney } from '../lib/money'
 import { profitSummary, stockFinance } from '../lib/finance'
@@ -57,6 +57,92 @@ export async function loginWithPin(username: string, pin: string): Promise<AppUs
   return user
 }
 
+async function finishLogin(user: AppUser, pin: string): Promise<AppUser> {
+  writeLoginGuard(0, 0)
+  if (user.id && pinHashNeedsUpgrade(user.pinHash)) {
+    const pinSalt = newSalt()
+    const pinHash = await hashPin(pin, pinSalt)
+    await db.users.update(user.id, { pinSalt, pinHash })
+    return { ...user, pinSalt, pinHash }
+  }
+  return user
+}
+
+function rejectLogin(message = 'PIN incorrecto.'): never {
+  const guard = readLoginGuard()
+  const failures = guard.failures + 1
+  writeLoginGuard(failures, failures >= 5 ? Date.now() + Math.min(60_000, 5_000 * (failures - 4)) : 0)
+  throw new Error(message)
+}
+
+function assertLoginOpen(): void {
+  const guard = readLoginGuard()
+  if (guard.lockedUntil > Date.now()) {
+    const seconds = Math.max(1, Math.ceil((guard.lockedUntil - Date.now()) / 1000))
+    throw new Error(`Demasiados intentos. Espera ${seconds} segundos.`)
+  }
+}
+
+export async function loginWithUserId(userId: number, pin: string): Promise<AppUser> {
+  assertLoginOpen()
+  const user = await db.users.get(userId)
+  const cleanPin = pin.trim()
+  if (!user?.active || !(await verifyPin(cleanPin, user.pinSalt, user.pinHash))) rejectLogin()
+  return finishLogin(user, cleanPin)
+}
+
+export async function loginWithQuickPin(pin: string): Promise<AppUser> {
+  assertLoginOpen()
+  const cleanPin = pin.trim()
+  const users = (await db.users.toArray()).filter((user) => user.active)
+  const matches: AppUser[] = []
+  for (const user of users) {
+    if (await verifyPin(cleanPin, user.pinSalt, user.pinHash)) matches.push(user)
+  }
+  if (matches.length === 1) return finishLogin(matches[0], cleanPin)
+  if (matches.length > 1) throw new Error('Varios perfiles usan ese PIN. Toca tu tarjeta para entrar.')
+  rejectLogin()
+}
+
+export async function unlockWithPin(userId: number, pin: string): Promise<AppUser> {
+  return loginWithUserId(userId, pin)
+}
+
+export async function createInitialAdmin(input: { name: string; username: string; phone: string; email: string; pin: string }): Promise<AppUser> {
+  if ((await db.users.count()) > 0) throw new Error('Este dispositivo ya tiene una cuenta. Inicia sesión.')
+  const name = input.name.trim()
+  const username = input.username.trim().toLowerCase()
+  const phone = input.phone.trim()
+  const email = cleanEmail(input.email)
+  const pin = cleanAccessPin(input.pin)
+  if (!name) throw new Error('Escribe tu nombre completo.')
+  if (!username) throw new Error('Elige un nombre de usuario.')
+  if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new Error('El usuario debe tener 3 a 32 caracteres: letras, números, punto, guion o guion bajo.')
+  if (!phone) throw new Error('Escribe tu número de celular.')
+  if (!email) throw new Error('Escribe un correo para recuperar el acceso.')
+  const pinSalt = newSalt()
+  const id = await db.users.add({
+    name,
+    username,
+    phone,
+    email,
+    pinSalt,
+    pinHash: await hashPin(pin, pinSalt),
+    role: 'admin',
+    primaryAdmin: true,
+    idleLockMinutes: 0,
+    permissions: adminPermissions(true),
+    permissionsVersion: PERMISSIONS_VERSION,
+    active: true,
+    createdAt: Date.now(),
+    syncStatus: 'pending',
+  })
+  await enqueueSync('users', id, 'upsert')
+  const user = await db.users.get(id)
+  if (!user) throw new Error('No se pudo crear la cuenta de administrador.')
+  return user
+}
+
 export async function primaryAdminId(): Promise<number | undefined> {
   const marked = await db.users.filter((user) => Boolean(user.primaryAdmin)).first()
   if (marked?.id) return marked.id
@@ -105,10 +191,12 @@ export async function saveUser(input: ContactInfo & {
   assertPermission(input.id ? 'adminEdit' : 'adminCreate')
   if (input.role !== 'employee') assertAdmin()
   const name = input.name.trim()
-  const username = input.username.trim().toLowerCase()
-  if (!name || !username) throw new Error('Nombre y usuario son obligatorios.')
-  const duplicate = await db.users.where('username').equals(username).first()
-  if (duplicate && duplicate.id !== input.id) throw new Error('Ese usuario ya existe.')
+  const username = input.id ? '' : input.username.trim().toLowerCase()
+  if (!name || (!input.id && !username)) throw new Error('Nombre y usuario son obligatorios.')
+  if (!input.id) {
+    const duplicate = await db.users.where('username').equals(username).first()
+    if (duplicate) throw new Error('Ese usuario ya existe.')
+  }
   const role = input.roleId ? await db.roles.get(input.roleId) : undefined
   const permissions = role ? effectivePermissions(role) : input.permissions
   const contact = input.phone !== undefined || input.email !== undefined || input.address !== undefined ? cleanContact(input) : {}
@@ -140,7 +228,7 @@ export async function saveUser(input: ContactInfo & {
       ...contact,
       ...extra,
       name,
-      username,
+      username: current.username,
       role: current.id === primaryId ? 'admin' : input.role,
       roleId: input.role === 'admin' ? undefined : input.roleId,
       roleName: input.role === 'admin' ? undefined : role?.name,
@@ -149,9 +237,9 @@ export async function saveUser(input: ContactInfo & {
       active: current.id === primaryId ? true : input.active,
     }
     if (input.pin?.trim()) {
-      if (input.pin.trim().length < 4) throw new Error('El PIN debe tener al menos 4 dígitos.')
+      const pin = cleanAccessPin(input.pin)
       next.pinSalt = newSalt()
-      next.pinHash = await hashPin(input.pin.trim(), next.pinSalt)
+      next.pinHash = await hashPin(pin, next.pinSalt)
     }
     if (current.role === 'admin' && (input.role !== 'admin' || !input.active)) {
       const admins = await db.users.filter((user) => user.role === 'admin' && user.active).count()
@@ -162,7 +250,7 @@ export async function saveUser(input: ContactInfo & {
     return input.id
   }
 
-  if (!input.pin || input.pin.trim().length < 4) throw new Error('El PIN debe tener al menos 4 dígitos.')
+  const pin = cleanAccessPin(input.pin ?? '')
   const pinSalt = newSalt()
   const id = await db.users.add({
     ...contact,
@@ -170,7 +258,8 @@ export async function saveUser(input: ContactInfo & {
     name,
     username,
     pinSalt,
-    pinHash: await hashPin(input.pin.trim(), pinSalt),
+    pinHash: await hashPin(pin, pinSalt),
+    idleLockMinutes: 0,
     role: input.role,
     roleId: input.role === 'admin' ? undefined : input.roleId,
     roleName: input.role === 'admin' ? undefined : role?.name,
@@ -208,14 +297,14 @@ export async function updateOwnProfile(input: { name: string; currentPin: string
   if (!name) throw new Error('El nombre es obligatorio.')
   const next: Partial<AppUser> = { name }
   if (input.newPin?.trim()) {
-    if (input.newPin.trim().length < 4) throw new Error('El PIN debe tener al menos 4 dígitos.')
+    const pin = cleanAccessPin(input.newPin)
     next.pinSalt = newSalt()
-    next.pinHash = await hashPin(input.newPin.trim(), next.pinSalt)
+    next.pinHash = await hashPin(pin, next.pinSalt)
   }
   await db.users.update(current.id, next)
 }
 
-export async function updateOwnPreferences(input: { photo?: Blob | null; theme?: ThemeMode | null; contact?: ContactInfo; name?: string }): Promise<void> {
+export async function updateOwnPreferences(input: { photo?: Blob | null; theme?: ThemeMode | null; contact?: ContactInfo; name?: string; idleLockMinutes?: IdleLockMinutes }): Promise<void> {
   const actor = assertSignedIn()
   if (!actor.id) throw new Error('Tu usuario ya no existe.')
   const next: Partial<AppUser> = input.contact ? { ...cleanContact(input.contact) } : {}
@@ -225,6 +314,7 @@ export async function updateOwnPreferences(input: { photo?: Blob | null; theme?:
   }
   if (input.photo !== undefined) next.photo = input.photo ?? undefined
   if (input.theme !== undefined) next.theme = input.theme ?? undefined
+  if (input.idleLockMinutes !== undefined) next.idleLockMinutes = idleLockMinutes(input.idleLockMinutes)
   await db.users.update(actor.id, next)
   if (input.contact || input.name !== undefined) await enqueueSync('users', actor.id, 'upsert')
 }
@@ -236,9 +326,9 @@ export async function resetUserPin(id: number, newPin: string): Promise<void> {
   if (current.primaryAdmin || current.id === (await primaryAdminId())) {
     throw new Error('El PIN del administrador principal solo se cambia desde su propia cuenta.')
   }
-  if (newPin.trim().length < 4) throw new Error('El PIN debe tener al menos 4 dígitos.')
+  const pin = cleanAccessPin(newPin)
   const pinSalt = newSalt()
-  await db.users.update(current.id, { pinSalt, pinHash: await hashPin(newPin.trim(), pinSalt) })
+  await db.users.update(current.id, { pinSalt, pinHash: await hashPin(pin, pinSalt) })
 }
 
 export async function saveRole(input: { id?: number; name: string; permissions: Permission[] }): Promise<number> {

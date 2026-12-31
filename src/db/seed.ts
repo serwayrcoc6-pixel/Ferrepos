@@ -1,7 +1,5 @@
 import { ensureCatalog } from './catalog'
 import { db, DEFAULT_SETTINGS } from './database'
-import { hashPin, newSalt } from '../lib/auth'
-import { ALL_PERMISSIONS } from '../types'
 import type { Product, Sale } from '../types'
 import { roundMoney } from '../lib/money'
 import { toDateInput } from '../lib/dates'
@@ -78,22 +76,6 @@ async function ensureBusinessDefaults(): Promise<void> {
   if (admins.length && !admins.some((user) => user.primaryAdmin)) {
     const primary = admins.sort((a, b) => (a.id ?? 0) - (b.id ?? 0))[0]
     if (primary?.id) await db.users.update(primary.id, { primaryAdmin: true })
-  }
-
-  if ((await db.users.count()) === 0) {
-    const pinSalt = newSalt()
-    await db.users.add({
-      name: 'Administrador',
-      username: 'admin',
-      pinSalt,
-      pinHash: await hashPin('1234', pinSalt),
-      role: 'admin',
-      primaryAdmin: true,
-      permissions: [...ALL_PERMISSIONS],
-      active: true,
-      createdAt: Date.now(),
-      syncStatus: 'pending',
-    })
   }
 
   if ((await db.partners.count()) === 0) {

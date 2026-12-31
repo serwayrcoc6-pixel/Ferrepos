@@ -216,8 +216,9 @@ export function UsersPage() {
           {primaryLocked ? <p className="mt-2 text-sm text-orange-300">El administrador principal no se edita ni se borra desde aquí. Cambia su nombre y PIN en Mi cuenta.</p> : adminLocked ? <p className="mt-2 text-sm text-orange-300">Solo un administrador puede editar esta cuenta.</p> : noAccess ? <p className="mt-2 text-sm text-slate-400">{editing ? 'Solo lectura: tu usuario no puede editar usuarios.' : 'Elige un usuario para ver sus datos.'}</p> : null}
           <div className="mt-4 grid gap-3">
             <input disabled={locked} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="field" placeholder="Nombre" />
-            <input disabled={locked} value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} className="field" placeholder="Usuario" />
-            <input disabled={locked} value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value }))} className="field" placeholder={editing ? 'Nuevo PIN (opcional)' : 'PIN de al menos 4 dígitos'} inputMode="numeric" />
+            <input disabled={locked || Boolean(editing)} readOnly={Boolean(editing)} value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} className="field" placeholder="Usuario" />
+            {editing ? <p className="text-xs text-slate-500">El nombre de usuario queda fijo después de crear la cuenta.</p> : null}
+            <input disabled={locked} value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder={editing ? 'Nuevo PIN de 4 o 6 dígitos (opcional)' : 'PIN de 4 o 6 dígitos'} inputMode="numeric" />
             <div className="grid gap-3 rounded-2xl bg-white/5 p-3">
               <p className="text-sm font-medium">Contacto</p>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -314,7 +315,7 @@ export function UsersPage() {
                 <p className="text-sm font-medium">Restablecer PIN</p>
                 <p className="mt-1 text-xs text-slate-400">El PIN guardado no se puede leer porque queda protegido. Si el empleado lo olvidó, asigna uno nuevo; el PIN nuevo se muestra una sola vez.</p>
                 <div className="mt-2 flex gap-2">
-                  <input value={resetPin} onChange={(event) => setResetPin(event.target.value)} className="field" placeholder="PIN nuevo" inputMode="numeric" />
+                  <input value={resetPin} onChange={(event) => setResetPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="field" placeholder="PIN de 4 o 6 dígitos" inputMode="numeric" />
                   <button type="button" onClick={() => void handleReset()} className="shrink-0 rounded-2xl bg-white/10 px-3 text-sm">Restablecer</button>
                 </div>
                 {shownPin ? <p className="mt-2 text-sm text-cyan-200">PIN nuevo: {shownPin}</p> : null}

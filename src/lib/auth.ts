@@ -49,6 +49,18 @@ export function newSalt(): string {
     .join('')
 }
 
+export function cleanAccessPin(pin: string): string {
+  const clean = pin.trim()
+  if (!/^\d{4}(\d{2})?$/.test(clean)) throw new Error('El PIN debe tener 4 o 6 dígitos.')
+  return clean
+}
+
+export type IdleLockMinutes = 0 | 5 | 15
+
+export function idleLockMinutes(value: unknown): IdleLockMinutes {
+  return value === 5 || value === 15 ? value : 0
+}
+
 export const PERMISSIONS_VERSION = 5
 
 const LEGACY: Permission[] = ['reports', 'pos', 'sales', 'cash', 'expenses', 'inventory', 'editPrices', 'purchases', 'clients', 'quotes', 'settings', 'users', 'profits']

@@ -804,6 +804,7 @@ export interface AppUser {
   email?: string
   emailNotifications?: boolean
   extraRoleIds?: number[]
+  idleLockMinutes?: 0 | 5 | 15
   permissions: Permission[]
   permissionsVersion?: number
   active: boolean

@@ -21,6 +21,7 @@ import { CustomersPage } from './pages/CustomersPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { DeliveriesPage } from './pages/DeliveriesPage'
 import { InventoryPage } from './pages/InventoryPage'
+import { IdleLock } from './components/IdleLock'
 import { LoginPage } from './pages/LoginPage'
 import { PartnersPage } from './pages/PartnersPage'
 import { PayrollPage } from './pages/PayrollPage'
@@ -83,6 +84,7 @@ function Gate() {
   if (!session.user) return <LoginPage />
 
   return (
+    <>
     <BrowserRouter>
       <Routes>
         <Route element={<AppShell />}>
@@ -116,6 +118,8 @@ function Gate() {
         </Route>
       </Routes>
     </BrowserRouter>
+    <IdleLock />
+    </>
   )
 }
 
