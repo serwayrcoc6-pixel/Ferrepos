@@ -3,6 +3,7 @@ import { adminPermissions, PERMISSIONS_VERSION } from '../lib/auth'
 import type { AppSettings, AppUser, CreditAccount, CreditPayment, Customer, Partner, Product, Quote, Sale, SaleReturn, Supplier } from '../types'
 import { ensureCatalog } from './catalog'
 import { db, DEFAULT_SETTINGS, getSettings } from './database'
+import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 
 type Row = Record<string, unknown>
 
@@ -24,12 +25,34 @@ function stamp(value: unknown, fallback = Date.now()): number {
   return fallback
 }
 
+async function mergedStock(productId: number, remoteStock: number): Promise<number> {
+  const pendingSales = await db.sales.filter((sale) => sale.syncStatus === 'pending' || Boolean(sale.pendienteSincronizar)).toArray()
+  let delta = 0
+  for (const sale of pendingSales) {
+    for (const line of sale.items) {
+      if (line.productId === productId) delta -= line.qty
+    }
+  }
+  return Math.max(0, remoteStock + delta)
+}
+
 async function fetchTable(table: string): Promise<Row[]> {
   const supabase = getSupabase()
   if (!supabase) return []
-  const { data, error } = await supabase.from(table).select('*')
-  if (error) return []
-  return (data ?? []) as Row[]
+  const negocioId = await getNegocioId()
+  if (!negocioId) return []
+  const filtered = await supabase.from(table).select('*').eq('negocio_id', negocioId)
+  if (!filtered.error) {
+    return ((filtered.data ?? []) as Row[]).filter((row) => !row.negocio_id || text(row.negocio_id) === negocioId)
+  }
+  if (filtered.error.code === 'PGRST204' || filtered.error.code === '42703') {
+    const localData = (await db.products.count()) + (await db.sales.count()) + (await db.users.count())
+    if (localData === 0) return []
+    const { data, error } = await supabase.from(table).select('*')
+    if (error) return []
+    return (data ?? []) as Row[]
+  }
+  return []
 }
 
 async function putByLocalId<T extends { id?: number }>(
@@ -51,6 +74,7 @@ export async function pullCloudData(): Promise<number> {
   if (!supabase) return 0
   const session = await supabase.auth.getSession()
   if (!session.data.session) return 0
+  await ensureLocalNegocio()
 
   let pulled = 0
   const users = await fetchTable('users')
@@ -93,6 +117,7 @@ export async function pullCloudData(): Promise<number> {
       address: text(row.address) || undefined,
       email: text(row.email) || undefined,
       emailNotifications: Boolean(row.email_notifications),
+      negocioId: text(row.negocio_id) || undefined,
       extraRoleIds: Array.isArray(row.extra_role_ids) ? row.extra_role_ids.map((item) => num(item)).filter((item) => item > 0) : undefined,
       permissions: Array.isArray(row.permissions) ? (row.permissions as AppUser['permissions']) : role === 'admin' ? adminPermissions(true) : [],
       permissionsVersion: PERMISSIONS_VERSION,
@@ -132,14 +157,19 @@ export async function pullCloudData(): Promise<number> {
       weight: row.weight == null ? undefined : num(row.weight),
       weightUnit: text(row.weight_unit) === 'lb' ? 'lb' : row.weight == null ? undefined : 'kg',
       stock: num(row.stock),
+      remoteStock: num(row.stock),
       minStock: num(row.min_stock),
       createdAt: existing?.createdAt ?? stamp(row.updated_at),
       updatedAt: stamp(row.updated_at),
       syncStatus: 'synced',
+      pendienteSincronizar: false,
+      negocioId: text(row.negocio_id) || undefined,
       remoteId: text(row.id) || existing?.remoteId,
     }
-    if (existing?.id) await db.products.put({ ...record, id: existing.id, photo: existing.photo })
-    else await db.products.add(record)
+    if (existing?.id) {
+      const nextStock = await mergedStock(existing.id, record.stock)
+      await db.products.put({ ...record, id: existing.id, photo: existing.photo, stock: nextStock, remoteStock: record.stock })
+    } else await db.products.add(record)
     pulled += 1
   }
 
@@ -207,9 +237,12 @@ export async function pullCloudData(): Promise<number> {
       syncStatus: 'synced',
       remoteId: text(row.id) || undefined,
     }
-    const existing = localId ? await db.sales.get(localId) : undefined
-    if (existing?.syncStatus === 'pending') continue
-    await putByLocalId(db.sales, localId, record)
+    const byRemote = record.remoteId ? await db.sales.filter((sale) => sale.remoteId === record.remoteId).first() : undefined
+    const byLocal = localId ? await db.sales.get(localId) : undefined
+    const existing = byRemote ?? (byLocal && byLocal.createdAt === record.createdAt && byLocal.total === record.total ? byLocal : undefined)
+    if (existing?.syncStatus === 'pending' || existing?.pendienteSincronizar) continue
+    if (existing?.id) await db.sales.put({ ...record, id: existing.id, negocioId: text(row.negocio_id) || undefined, pendienteSincronizar: false })
+    else await db.sales.add({ ...record, negocioId: text(row.negocio_id) || undefined, pendienteSincronizar: false })
     pulled += 1
   }
 
@@ -344,13 +377,15 @@ export async function pullCloudData(): Promise<number> {
   }
 
   const settingsRows = await fetchTable('settings')
-  const remoteSettings = settingsRows.find((row) => text(row.id) === 'main') ?? settingsRows[0]
+  const negocioId = await getNegocioId()
+  const remoteSettings = settingsRows.find((row) => text(row.negocio_id) === negocioId) ?? settingsRows.find((row) => text(row.id) === negocioId) ?? settingsRows.find((row) => text(row.id) === 'main') ?? settingsRows[0]
   if (remoteSettings) {
     const current = await db.settings.get('main')
     const next: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...current,
       id: 'main',
+      negocioId: text(remoteSettings.negocio_id) || negocioId || current?.negocioId,
       storeName: text(remoteSettings.store_name) || current?.storeName || '',
       storeTagline: text(remoteSettings.store_tagline) || current?.storeTagline || '',
       storeAddress: text(remoteSettings.store_address) || current?.storeAddress || '',
@@ -375,8 +410,12 @@ export async function pushStoreSettings(): Promise<void> {
   if (!session.data.session) return
   const settings = await getSettings()
   if (!settings.storeName && !settings.storeAddress && !settings.storePhone) return
+  const negocioId = settings.negocioId || (await getNegocioId())
   await supabase.from('settings').upsert({
-    id: 'main',
+    id: negocioId || 'main',
+    negocio_id: negocioId ?? null,
+    pendiente_sincronizar: false,
+    updated_at: new Date().toISOString(),
     store_name: settings.storeName || 'Mi Negocio',
     store_tagline: settings.storeTagline || null,
     store_address: settings.storeAddress || null,

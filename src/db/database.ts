@@ -344,6 +344,28 @@ export async function enqueueSync(
     createdAt: Date.now(),
     attempts: 0,
   })
+  const tables = {
+    products: db.products,
+    sales: db.sales,
+    credits: db.credits,
+    creditPayments: db.creditPayments,
+    users: db.users,
+    partners: db.partners,
+    customers: db.customers,
+    quotes: db.quotes,
+    returns: db.returns,
+    suppliers: db.suppliers,
+  } as const
+  const table = tables[entity as keyof typeof tables]
+  const negocioId = (await db.meta.get('negocio-id'))?.value
+  if (table) {
+    await table.update(localId, {
+      pendienteSincronizar: operation !== 'delete',
+      syncStatus: 'pending',
+      updatedAt: Date.now(),
+      ...(negocioId ? { negocioId } : {}),
+    }).catch(() => undefined)
+  }
 }
 
 export async function getSettings(): Promise<AppSettings> {

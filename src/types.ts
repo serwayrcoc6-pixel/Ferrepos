@@ -1,6 +1,11 @@
 export type PaymentMethod = 'cash' | 'card' | 'transfer' | 'credit' | 'cod'
 export type DiscountMode = 'amount' | 'percent'
 export type SyncStatus = 'pending' | 'synced' | 'error'
+
+export interface TenantFields {
+  negocioId?: string
+  pendienteSincronizar?: boolean
+}
 export type TicketWidth = 58 | 80
 export type PriceMode = 'public' | 'wholesale' | 'pack'
 export type MeasureUnit = string
@@ -334,6 +339,9 @@ export interface Product {
   updatedAt: number
   syncStatus: SyncStatus
   remoteId?: string
+  remoteStock?: number
+  negocioId?: string
+  pendienteSincronizar?: boolean
 }
 
 export interface SaleLine {
@@ -423,6 +431,8 @@ export interface Sale {
   cod?: CodInfo
   syncStatus: SyncStatus
   remoteId?: string
+  negocioId?: string
+  pendienteSincronizar?: boolean
 }
 
 export interface CodInfo {
@@ -515,6 +525,8 @@ export interface CreditAccount {
   updatedAt: number
   syncStatus: SyncStatus
   remoteId?: string
+  negocioId?: string
+  pendienteSincronizar?: boolean
 }
 
 export interface CreditPayment {
@@ -816,6 +828,8 @@ export interface AppUser {
   active: boolean
   createdAt: number
   syncStatus: SyncStatus
+  negocioId?: string
+  pendienteSincronizar?: boolean
 }
 
 export interface Partner {
@@ -843,6 +857,8 @@ export interface Customer {
   createdAt: number
   updatedAt: number
   syncStatus: SyncStatus
+  negocioId?: string
+  pendienteSincronizar?: boolean
 }
 
 export interface Campaign {
@@ -1024,6 +1040,7 @@ export const DEFAULT_PRINTER: PrinterSettings = { connection: 'browser', name: '
 
 export interface AppSettings {
   id: 'main'
+  negocioId?: string
   storeName: string
   storeTagline: string
   storeAddress: string

@@ -1,7 +1,8 @@
 import { db, enqueueSync, getSettings } from './database'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
-import { claimSyncMembership, cleanPassword, getCloudIdentity, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
+import { claimSyncMembership, cleanPassword, createNegocio, getCloudIdentity, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
 import { pullCloudData } from './cloudPull'
+import { getNegocioId, newNegocioId, assertSameNegocio, resolveRemoteNegocio, stampLocalNegocio, ensureLocalNegocio } from '../lib/negocio'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
 import { productLabel } from '../lib/sizes'
 import { adminPermissions, cleanAccessPin, effectivePermissions, hashPin, idleLockMinutes, newSalt, normalizePermissions, PERMISSIONS_VERSION, RESET_PERMISSION, pinHashNeedsUpgrade, verifyPin, type IdleLockMinutes } from '../lib/auth'
@@ -139,11 +140,16 @@ export async function createInitialAdmin(input: { name: string; username: string
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new Error('El usuario debe tener 3 a 32 caracteres: letras, números, punto, guion o guion bajo.')
   if (!phone) throw new Error('Escribe tu número de celular.')
   if (!email) throw new Error('Escribe un correo para recuperar el acceso.')
+  const negocioId = newNegocioId()
   if (isSupabaseConfigured()) {
     if (!navigator.onLine) throw new Error('Conéctate a internet para crear la cuenta y poder entrar desde otros dispositivos.')
     await signUpCloud({ email, password, username, name, phone })
     await claimSyncMembership()
+    await createNegocio(negocioId, name)
   }
+  await stampLocalNegocio(negocioId)
+  const settings = await getSettings()
+  await db.settings.put({ ...settings, negocioId })
   const pinSalt = newSalt()
   const passwordSalt = newSalt()
   const id = await db.users.add({
@@ -159,6 +165,8 @@ export async function createInitialAdmin(input: { name: string; username: string
     debeCambiarPassword: false,
     deviceReady: true,
     needsLocalPin: false,
+    negocioId,
+    pendienteSincronizar: true,
     role: 'admin',
     primaryAdmin: true,
     idleLockMinutes: 0,
@@ -390,6 +398,8 @@ export async function saveUser(input: ContactInfo & {
     if (!navigator.onLine) throw new Error('Conéctate a internet para crear el usuario y enviarle el acceso.')
     await signUpInvitedUser({ email, password, username, name, phone: contact.phone })
   }
+  const negocioId = actor.negocioId || (await getNegocioId()) || (await ensureLocalNegocio())
+  if (!negocioId) throw new Error('No se encontró el negocio de este administrador.')
   const pinSalt = newSalt()
   const passwordSalt = newSalt()
   const id = await db.users.add({
@@ -405,6 +415,8 @@ export async function saveUser(input: ContactInfo & {
     passwordHash: await hashPin(password, passwordSalt),
     debeCambiarPassword: true,
     deviceReady: false,
+    negocioId,
+    pendienteSincronizar: true,
     idleLockMinutes: 0,
     role: input.role,
     roleId: input.role === 'admin' ? undefined : input.roleId,
@@ -416,6 +428,10 @@ export async function saveUser(input: ContactInfo & {
     syncStatus: 'pending',
   })
   await enqueueSync('users', id, 'upsert')
+  if (isSupabaseConfigured() && navigator.onLine) {
+    const { syncPending } = await import('./sync')
+    await syncPending().catch(() => undefined)
+  }
   return id
 }
 
@@ -431,8 +447,13 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
     const email = await signInCloud(login, password, local?.email)
     cloudOk = true
     await claimSyncMembership()
-    if (!local || local.needsLocalPin || !local.pinHash) await pullCloudData()
+    const remoteNegocio = await resolveRemoteNegocio(email)
+    if (remoteNegocio) await assertSameNegocio(remoteNegocio)
+    else await ensureLocalNegocio()
+    await pullCloudData()
     local = (await findLocalUserByEmail(email)) ?? (await findLocalUserByLogin(login)) ?? local
+  } else {
+    await ensureLocalNegocio()
   }
   const localPasswordOk = Boolean(local?.passwordHash && local.passwordSalt && (await verifyPin(password, local.passwordSalt, local.passwordHash)))
   if (!cloudOk && !localPasswordOk) rejectLogin('Usuario, contraseña o PIN incorrecto.')
@@ -443,6 +464,11 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
     const passwordHash = await hashPin(password, passwordSalt)
     await db.users.update(local.id, { passwordSalt, passwordHash })
     local = { ...local, passwordSalt, passwordHash }
+  }
+  const negocioId = local.negocioId || (await getNegocioId())
+  if (local.id) {
+    await db.users.update(local.id, { deviceReady: true, negocioId, needsLocalPin: false })
+    local = { ...local, deviceReady: true, negocioId, needsLocalPin: false }
   }
   return finishLogin(local, pin)
 }

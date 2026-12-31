@@ -135,6 +135,23 @@ export async function claimSyncMembership(): Promise<void> {
   throw new Error(error.message || 'Esta cuenta no está autorizada para sincronizar el negocio.')
 }
 
+export async function createNegocio(negocioId: string, nombre: string): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase) return
+  const { error } = await supabase.rpc('create_negocio', { negocio: negocioId, nombre })
+  if (!error) return
+  if (error.code === 'PGRST202' || /could not find the function/i.test(error.message)) return
+  throw new Error(error.message || 'No se pudo crear el negocio en la nube.')
+}
+
+export async function ensureNegocio(): Promise<string | undefined> {
+  const supabase = getSupabase()
+  if (!supabase) return undefined
+  const { data, error } = await supabase.rpc('ensure_negocio')
+  if (!error && typeof data === 'string' && data) return data
+  return undefined
+}
+
 export async function signOutCloud(): Promise<void> {
   const supabase = getSupabase()
   if (!supabase) return

@@ -1,5 +1,6 @@
 import { db } from './database'
 import { assertSignedIn } from '../lib/access'
+import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import type { CreditAccount, Product, Sale } from '../types'
 
@@ -69,9 +70,19 @@ function creditPayload(credit: CreditAccount) {
   }
 }
 
+async function withTenant(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const negocioId = await getNegocioId()
+  return negocioId ? { ...payload, negocio_id: negocioId, pendiente_sincronizar: false, updated_at: payload.updated_at ?? new Date().toISOString() } : payload
+}
+
 async function upsertWithExtras(table: string, base: Record<string, unknown>, extras: Record<string, unknown>) {
   const supabase = getSupabase()!
-  const first = await supabase.from(table).upsert({ ...base, ...extras }, { onConflict: 'local_id' })
+  const stamped = await withTenant({ ...base, ...extras })
+  const first = await supabase.from(table).upsert(stamped, { onConflict: 'negocio_id,local_id' })
+  if (first.error) {
+    const retry = await supabase.from(table).upsert(stamped, { onConflict: 'local_id' })
+    if (!retry.error) return retry
+  }
   // Older schemas may not have the newer columns yet.
   if (first.error && (first.error.code === 'PGRST204' || first.error.code === '42703')) {
     return supabase.from(table).upsert(base, { onConflict: 'local_id' })
@@ -87,7 +98,8 @@ async function patchOptional(table: string, key: string, value: unknown, patch: 
 async function uploadProductPhoto(product: Product): Promise<string | null> {
   const supabase = getSupabase()
   if (!supabase || !product.photo || !product.id) return null
-  const path = `products/${product.barcode || product.id}.webp`
+  const negocioId = await getNegocioId()
+  const path = `${negocioId || 'local'}/products/${product.barcode || product.id}.webp`
   const { error } = await supabase.storage.from('product-photos').upload(path, product.photo, {
     upsert: true,
     contentType: product.photo.type || 'image/webp',
@@ -103,7 +115,10 @@ async function pushQueueItem(itemId: number): Promise<void> {
 
   if (item.operation === 'delete') {
     if (item.entity === 'products' || item.entity === 'sales' || item.entity === 'customers') {
-      const { error } = await supabase.from(item.entity).delete().eq('local_id', item.localId)
+      const negocioId = await getNegocioId()
+      let query = supabase.from(item.entity).delete().eq('local_id', item.localId)
+      if (negocioId) query = query.eq('negocio_id', negocioId)
+      const { error } = await query
       if (error) throw error
     }
     await db.syncQueue.delete(itemId)
@@ -117,21 +132,41 @@ async function pushQueueItem(itemId: number): Promise<void> {
       return
     }
     const photoPath = await uploadProductPhoto(product)
-    const base = { ...productPayload(product), photo_path: photoPath }
-    let result = await supabase
-      .from('products')
-      .upsert({ ...base, unit: product.unit ?? 'Unidad', weight: product.weight ?? null, weight_unit: product.weightUnit ?? null }, { onConflict: 'barcode' })
-      .select('id')
-      .maybeSingle()
+    const { stock: _stock, ...catalogFields } = productPayload(product)
+    const catalog = { ...catalogFields, photo_path: photoPath, unit: product.unit ?? 'Unidad', weight: product.weight ?? null, weight_unit: product.weightUnit ?? null }
+    const base = await withTenant(catalog)
+    const negocioId = await getNegocioId()
+    const remote = negocioId
+      ? await supabase.from('products').select('id, stock').eq('negocio_id', negocioId).eq('barcode', product.barcode).maybeSingle()
+      : await supabase.from('products').select('id, stock').eq('barcode', product.barcode).maybeSingle()
+    const remoteStock = remote.data?.stock == null ? undefined : Number(remote.data.stock)
+    const lastStock = product.remoteStock ?? remoteStock
+    const delta = lastStock == null ? 0 : product.stock - lastStock
+    const insertPayload = { ...base, stock: product.stock }
+    let result = remote.data
+      ? await supabase.from('products').update({ ...base, updated_at: new Date(product.updatedAt).toISOString() }).eq('id', remote.data.id).select('id, stock').maybeSingle()
+      : await supabase.from('products').upsert(insertPayload, { onConflict: 'negocio_id,barcode' }).select('id, stock').maybeSingle()
+    if (result.error) {
+      result = await supabase.from('products').upsert({ ...base, stock: product.stock, unit: product.unit ?? 'Unidad' }, { onConflict: 'barcode' }).select('id, stock').maybeSingle()
+    }
     if (result.error && (result.error.code === 'PGRST204' || result.error.code === '42703')) {
-      result = await supabase.from('products').upsert(base, { onConflict: 'barcode' }).select('id').maybeSingle()
+      result = await supabase.from('products').upsert(productPayload(product), { onConflict: 'barcode' }).select('id, stock').maybeSingle()
     }
     const { data, error } = result
     if (error) throw error
+    if (remote.data && delta !== 0) {
+      const applied = await supabase.rpc('apply_stock_delta', { p_negocio: negocioId, p_barcode: product.barcode, p_delta: delta })
+      if (applied.error && applied.error.code !== 'PGRST202' && !/could not find the function/i.test(applied.error.message)) {
+        await supabase.from('products').update({ stock: product.stock }).eq('id', remote.data.id)
+      }
+    }
     await patchOptional('products', 'barcode', product.barcode, { size: product.size ?? null, size_group: product.sizeGroup ?? null })
+    const nextRemote = await supabase.from('products').select('stock').eq('id', data?.id ?? remote.data?.id).maybeSingle()
     await db.products.update(product.id!, {
       syncStatus: 'synced',
+      pendienteSincronizar: false,
       remoteId: data?.id ?? product.remoteId,
+      remoteStock: nextRemote.data?.stock == null ? product.stock : Number(nextRemote.data.stock),
     })
   }
 
@@ -141,14 +176,17 @@ async function pushQueueItem(itemId: number): Promise<void> {
       await db.syncQueue.delete(itemId)
       return
     }
-    const base = salePayload(sale)
+    const base = await withTenant(salePayload(sale))
     let result = await supabase
       .from('sales')
-      .upsert({ ...base, credit_plan: sale.creditPlan ?? null, freight: sale.freight ?? null }, { onConflict: 'local_id' })
+      .upsert({ ...base, credit_plan: sale.creditPlan ?? null, freight: sale.freight ?? null }, { onConflict: 'negocio_id,local_id' })
       .select('id')
       .maybeSingle()
+    if (result.error) {
+      result = await supabase.from('sales').upsert({ ...base, credit_plan: sale.creditPlan ?? null, freight: sale.freight ?? null }, { onConflict: 'local_id' }).select('id').maybeSingle()
+    }
     if (result.error && (result.error.code === 'PGRST204' || result.error.code === '42703')) {
-      result = await supabase.from('sales').upsert(base, { onConflict: 'local_id' }).select('id').maybeSingle()
+      result = await supabase.from('sales').upsert(salePayload(sale), { onConflict: 'local_id' }).select('id').maybeSingle()
     }
     const { data, error } = result
     if (error) throw error
@@ -156,6 +194,7 @@ async function pushQueueItem(itemId: number): Promise<void> {
     if (sale.deliveryStatus) await patchOptional('sales', 'local_id', sale.id, { delivery_status: sale.deliveryStatus })
     await db.sales.update(sale.id!, {
       syncStatus: 'synced',
+      pendienteSincronizar: false,
       remoteId: data?.id ?? sale.remoteId,
     })
   }
@@ -183,18 +222,18 @@ async function pushQueueItem(itemId: number): Promise<void> {
         debe_cambiar_password: Boolean(user.debeCambiarPassword),
       })
       if (error) throw error
-      await db.users.update(user.id!, { syncStatus: 'synced' })
+      await db.users.update(user.id!, { syncStatus: 'synced', pendienteSincronizar: false })
     },
     partners: async () => {
       const partner = await db.partners.get(item.localId)
       if (!partner) return
-      const { error } = await supabase.from('partners').upsert({
+      const { error } = await supabase.from('partners').upsert(await withTenant({
         local_id: partner.id,
         name: partner.name,
         percent: partner.percent,
         active: partner.active,
         updated_at: new Date(partner.updatedAt).toISOString(),
-      }, { onConflict: 'local_id' })
+      }), { onConflict: 'local_id' })
       if (error) throw error
       await db.partners.update(partner.id!, { syncStatus: 'synced' })
     },
@@ -211,7 +250,7 @@ async function pushQueueItem(itemId: number): Promise<void> {
         updated_at: new Date(customer.updatedAt).toISOString(),
       }, { address: customer.address ?? null, credit_terms: customer.creditTerms ?? null, credit_limit: customer.creditLimit ?? null })
       if (error) throw error
-      await db.customers.update(customer.id!, { syncStatus: 'synced' })
+      await db.customers.update(customer.id!, { syncStatus: 'synced', pendienteSincronizar: false })
     },
     quotes: async () => {
       const quote = await db.quotes.get(item.localId)
@@ -243,7 +282,7 @@ async function pushQueueItem(itemId: number): Promise<void> {
     returns: async () => {
       const itemReturn = await db.returns.get(item.localId)
       if (!itemReturn) return
-      const { error } = await supabase.from('returns').upsert({
+      const { error } = await supabase.from('returns').upsert(await withTenant({
         local_id: itemReturn.id,
         sale_id: itemReturn.saleId,
         shift_id: itemReturn.shiftId ?? null,
@@ -254,14 +293,14 @@ async function pushQueueItem(itemId: number): Promise<void> {
         refund_method: itemReturn.refundMethod,
         reason: itemReturn.reason ?? null,
         created_at: new Date(itemReturn.createdAt).toISOString(),
-      }, { onConflict: 'local_id' })
+      }), { onConflict: 'local_id' })
       if (error) throw error
       await db.returns.update(itemReturn.id!, { syncStatus: 'synced' })
     },
     creditPayments: async () => {
       const payment = await db.creditPayments.get(item.localId)
       if (!payment) return
-      const { error } = await supabase.from('credit_payments').upsert({
+      const { error } = await supabase.from('credit_payments').upsert(await withTenant({
         local_id: payment.id,
         customer_id: payment.customerId ?? null,
         customer_name: payment.customerName,
@@ -270,7 +309,7 @@ async function pushQueueItem(itemId: number): Promise<void> {
         shift_id: payment.shiftId ?? null,
         payment_method: payment.paymentMethod ?? 'cash',
         created_at: new Date(payment.createdAt).toISOString(),
-      }, { onConflict: 'local_id' })
+      }), { onConflict: 'local_id' })
       if (error) throw error
       await db.creditPayments.update(payment.id!, { syncStatus: 'synced' })
     },
@@ -286,14 +325,23 @@ async function pushQueueItem(itemId: number): Promise<void> {
       await db.syncQueue.delete(itemId)
       return
     }
-    const { data, error } = await supabase
+    let creditResult = await supabase
       .from('credits')
-      .upsert(creditPayload(credit), { onConflict: 'customer_name' })
+      .upsert(await withTenant(creditPayload(credit)), { onConflict: 'negocio_id,customer_name' })
       .select('id')
       .maybeSingle()
+    if (creditResult.error) {
+      creditResult = await supabase
+        .from('credits')
+        .upsert(await withTenant(creditPayload(credit)), { onConflict: 'customer_name' })
+        .select('id')
+        .maybeSingle()
+    }
+    const { data, error } = creditResult
     if (error) throw error
     await db.credits.update(credit.id!, {
       syncStatus: 'synced',
+      pendienteSincronizar: false,
       remoteId: data?.id ?? credit.remoteId,
     })
   }
@@ -340,6 +388,7 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
     }
   }
 
+  await ensureLocalNegocio()
   const queue = await db.syncQueue.orderBy('createdAt').toArray()
   let pushed = 0
 

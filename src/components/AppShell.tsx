@@ -39,6 +39,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../context/SessionContext'
 import { db, getOpenShift, getSettings } from '../db/database'
 import { syncPending } from '../db/sync'
+import { startRealtimeSync } from '../db/realtime'
 import { startAutoBackup } from '../db/autoBackup'
 import { useOnline } from '../hooks/useOnline'
 import { commandForKey, dispatchCommand, keyCombo, macroSettings, queueCommand, shortcutFor } from '../lib/macros'
@@ -193,6 +194,7 @@ export function AppShell() {
   }, [profileOpen])
 
   useEffect(() => startAutoBackup((result) => setSyncMessage(result.message), () => setExitNotice(true)), [])
+  useEffect(() => startRealtimeSync(), [])
   useEffect(() => startMailNotifications(), [])
 
   const macrosOn = settings?.modules?.macros !== false

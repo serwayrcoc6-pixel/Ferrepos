@@ -757,5 +757,306 @@ $$;
 revoke all on function public.claim_sync_membership() from public;
 grant execute on function public.claim_sync_membership() to authenticated;
 
+-- Aislamiento por negocio: cada empresa ve solo sus registros.
+create table if not exists public.negocios (
+  id uuid primary key default gen_random_uuid(),
+  name text not null default 'Mi Negocio',
+  created_at timestamptz not null default now()
+);
+alter table public.negocios enable row level security;
+revoke all on table public.negocios from anon;
+
+alter table public.sync_members add column if not exists negocio_id uuid;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'products', 'sales', 'credits', 'credit_payments', 'customers', 'quotes', 'returns',
+    'users', 'roles', 'partners', 'capital_moves',
+    'payroll_employees', 'payroll_payments', 'leave_requests',
+    'delivery_zones', 'vehicles', 'delivery_pickups',
+    'suppliers', 'purchases', 'supplier_payments', 'shifts', 'cash_movements',
+    'categories', 'warehouses', 'warehouse_stocks', 'stock_moves',
+    'combos', 'warranties', 'campaigns', 'settings'
+  ]
+  loop
+    execute format('alter table public.%I add column if not exists negocio_id uuid', t);
+    execute format('alter table public.%I add column if not exists pendiente_sincronizar boolean not null default false', t);
+    execute format('create index if not exists %I on public.%I (negocio_id)', t || '_negocio_id_idx', t);
+  end loop;
+end $$;
+
+do $$
+declare
+  legacy_id uuid;
+begin
+  if exists (select 1 from public.products where negocio_id is null)
+     or exists (select 1 from public.users where negocio_id is null)
+     or exists (select 1 from public.settings where negocio_id is null) then
+    select id into legacy_id from public.negocios order by created_at asc limit 1;
+    if legacy_id is null then
+      legacy_id := gen_random_uuid();
+      insert into public.negocios (id, name) values (legacy_id, 'Mi Negocio');
+    end if;
+    update public.products set negocio_id = legacy_id where negocio_id is null;
+    update public.sales set negocio_id = legacy_id where negocio_id is null;
+    update public.credits set negocio_id = legacy_id where negocio_id is null;
+    update public.credit_payments set negocio_id = legacy_id where negocio_id is null;
+    update public.customers set negocio_id = legacy_id where negocio_id is null;
+    update public.quotes set negocio_id = legacy_id where negocio_id is null;
+    update public.returns set negocio_id = legacy_id where negocio_id is null;
+    update public.users set negocio_id = legacy_id where negocio_id is null;
+    update public.partners set negocio_id = legacy_id where negocio_id is null;
+    update public.suppliers set negocio_id = legacy_id where negocio_id is null;
+    update public.settings set negocio_id = legacy_id where negocio_id is null;
+    update public.sync_members set negocio_id = legacy_id where negocio_id is null;
+  end if;
+end $$;
+
+alter table public.products drop constraint if exists products_barcode_key;
+alter table public.sales drop constraint if exists sales_local_id_key;
+alter table public.credits drop constraint if exists credits_customer_name_key;
+alter table public.users drop constraint if exists users_username_key;
+alter table public.users drop constraint if exists users_local_id_key;
+alter table public.customers drop constraint if exists customers_local_id_key;
+alter table public.credit_payments drop constraint if exists credit_payments_local_id_key;
+alter table public.quotes drop constraint if exists quotes_local_id_key;
+alter table public.returns drop constraint if exists returns_local_id_key;
+alter table public.partners drop constraint if exists partners_local_id_key;
+alter table public.suppliers drop constraint if exists suppliers_local_id_key;
+alter table public.categories drop constraint if exists categories_name_key;
+alter table public.warehouses drop constraint if exists warehouses_name_key;
+
+create unique index if not exists products_negocio_barcode_uidx on public.products (negocio_id, barcode);
+create unique index if not exists products_negocio_local_uidx on public.products (negocio_id, local_id);
+create unique index if not exists sales_negocio_local_uidx on public.sales (negocio_id, local_id);
+create unique index if not exists credits_negocio_customer_uidx on public.credits (negocio_id, customer_name);
+create unique index if not exists users_negocio_username_uidx on public.users (negocio_id, username);
+create unique index if not exists users_negocio_local_uidx on public.users (negocio_id, local_id);
+create unique index if not exists customers_negocio_local_uidx on public.customers (negocio_id, local_id);
+create unique index if not exists credit_payments_negocio_local_uidx on public.credit_payments (negocio_id, local_id);
+create unique index if not exists quotes_negocio_local_uidx on public.quotes (negocio_id, local_id);
+create unique index if not exists returns_negocio_local_uidx on public.returns (negocio_id, local_id);
+create unique index if not exists partners_negocio_local_uidx on public.partners (negocio_id, local_id);
+create unique index if not exists suppliers_negocio_local_uidx on public.suppliers (negocio_id, local_id);
+create unique index if not exists settings_negocio_uidx on public.settings (negocio_id);
+
+create or replace function public.current_negocio_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select coalesce(
+    (select negocio_id from public.sync_members where user_id = auth.uid()),
+    (select negocio_id from public.users where email is not null and lower(email) = lower(coalesce(auth.jwt() ->> 'email', '')) limit 1)
+  );
+$$;
+
+create or replace function public.my_negocio_id()
+returns uuid
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.current_negocio_id();
+$$;
+
+create or replace function public.create_negocio(negocio uuid, nombre text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para crear el negocio.';
+  end if;
+  insert into public.negocios (id, name) values (negocio, coalesce(nullif(trim(nombre), ''), 'Mi Negocio'))
+  on conflict (id) do nothing;
+  insert into public.sync_members (user_id, negocio_id) values (auth.uid(), negocio)
+  on conflict (user_id) do update set negocio_id = excluded.negocio_id;
+  return negocio;
+end;
+$$;
+
+create or replace function public.ensure_negocio()
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  current_id uuid;
+  legacy_id uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para sincronizar.';
+  end if;
+  current_id := public.current_negocio_id();
+  if current_id is not null then
+    return current_id;
+  end if;
+  select id into legacy_id from public.negocios order by created_at asc limit 1;
+  if legacy_id is null then
+    legacy_id := gen_random_uuid();
+    insert into public.negocios (id, name) values (legacy_id, 'Mi Negocio');
+  end if;
+  update public.products set negocio_id = legacy_id where negocio_id is null;
+  update public.sales set negocio_id = legacy_id where negocio_id is null;
+  update public.credits set negocio_id = legacy_id where negocio_id is null;
+  update public.credit_payments set negocio_id = legacy_id where negocio_id is null;
+  update public.customers set negocio_id = legacy_id where negocio_id is null;
+  update public.quotes set negocio_id = legacy_id where negocio_id is null;
+  update public.returns set negocio_id = legacy_id where negocio_id is null;
+  update public.users set negocio_id = legacy_id where negocio_id is null;
+  update public.partners set negocio_id = legacy_id where negocio_id is null;
+  update public.suppliers set negocio_id = legacy_id where negocio_id is null;
+  update public.settings set negocio_id = legacy_id where negocio_id is null;
+  update public.sync_members set negocio_id = legacy_id where negocio_id is null;
+  insert into public.sync_members (user_id, negocio_id) values (auth.uid(), legacy_id)
+  on conflict (user_id) do update set negocio_id = coalesce(public.sync_members.negocio_id, excluded.negocio_id);
+  return legacy_id;
+end;
+$$;
+
+create or replace function public.apply_stock_delta(p_negocio uuid, p_barcode text, p_delta numeric)
+returns numeric
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  next_stock numeric;
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para sincronizar.';
+  end if;
+  if public.current_negocio_id() is distinct from p_negocio then
+    raise exception 'No puedes modificar el inventario de otro negocio.';
+  end if;
+  update public.products
+    set stock = greatest(0, stock + coalesce(p_delta, 0)),
+        updated_at = now(),
+        pendiente_sincronizar = false
+    where negocio_id = p_negocio and barcode = p_barcode
+    returning stock into next_stock;
+  return next_stock;
+end;
+$$;
+
+create or replace function public.claim_sync_membership()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  assigned uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para sincronizar.';
+  end if;
+  if exists (select 1 from public.sync_members where user_id = auth.uid()) then
+    update public.sync_members
+      set negocio_id = coalesce(negocio_id, public.current_negocio_id())
+      where user_id = auth.uid();
+    return;
+  end if;
+  select negocio_id into assigned
+  from public.users
+  where email is not null
+    and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  limit 1;
+  if assigned is not null or exists (
+    select 1 from public.users
+    where email is not null
+      and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  ) then
+    insert into public.sync_members (user_id, negocio_id) values (auth.uid(), assigned)
+    on conflict do nothing;
+    return;
+  end if;
+  insert into public.sync_members (user_id) values (auth.uid())
+  on conflict do nothing;
+end;
+$$;
+
+drop policy if exists "ferrepos negocios read" on public.negocios;
+create policy "ferrepos negocios read" on public.negocios
+  for select to authenticated
+  using (id = public.current_negocio_id());
+
+do $$
+declare
+  t text;
+  tenant_check text := 'negocio_id is not null and negocio_id = public.current_negocio_id()';
+begin
+  foreach t in array array[
+    'products', 'sales', 'credits', 'credit_payments', 'customers', 'quotes', 'returns',
+    'users', 'roles', 'partners', 'capital_moves',
+    'payroll_employees', 'payroll_payments', 'leave_requests',
+    'delivery_zones', 'vehicles', 'delivery_pickups',
+    'suppliers', 'purchases', 'supplier_payments', 'shifts', 'cash_movements',
+    'categories', 'warehouses', 'warehouse_stocks', 'stock_moves',
+    'combos', 'warranties', 'campaigns', 'settings'
+  ]
+  loop
+    execute format('drop policy if exists %I on public.%I', 'ferrepos ' || t || ' read', t);
+    execute format('drop policy if exists %I on public.%I', 'ferrepos ' || t || ' write', t);
+    execute format('drop policy if exists %I on public.%I', 'ferrepos ' || t || ' update', t);
+    execute format('drop policy if exists %I on public.%I', 'ferrepos ' || t || ' delete', t);
+    execute format('create policy %I on public.%I for select to authenticated using (%s)', 'ferrepos ' || t || ' read', t, tenant_check);
+    execute format('create policy %I on public.%I for insert to authenticated with check (%s)', 'ferrepos ' || t || ' write', t, tenant_check);
+    execute format('create policy %I on public.%I for update to authenticated using (%s) with check (%s)', 'ferrepos ' || t || ' update', t, tenant_check, tenant_check);
+    execute format('create policy %I on public.%I for delete to authenticated using (%s)', 'ferrepos ' || t || ' delete', t, tenant_check);
+    execute format('alter table public.%I replica identity full', t);
+  end loop;
+end $$;
+
+drop policy if exists "ferrepos photos read" on storage.objects;
+drop policy if exists "ferrepos photos write" on storage.objects;
+drop policy if exists "ferrepos photos update" on storage.objects;
+create policy "ferrepos photos read" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'product-photos' and public.current_negocio_id() is not null and ((storage.foldername(name))[1] = public.current_negocio_id()::text or (storage.foldername(name))[1] = 'products'));
+create policy "ferrepos photos write" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'product-photos' and public.current_negocio_id() is not null and ((storage.foldername(name))[1] = public.current_negocio_id()::text or (storage.foldername(name))[1] = 'products'));
+create policy "ferrepos photos update" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'product-photos' and public.current_negocio_id() is not null and ((storage.foldername(name))[1] = public.current_negocio_id()::text or (storage.foldername(name))[1] = 'products'))
+  with check (bucket_id = 'product-photos' and public.current_negocio_id() is not null and ((storage.foldername(name))[1] = public.current_negocio_id()::text or (storage.foldername(name))[1] = 'products'));
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['products', 'sales', 'customers', 'credits', 'credit_payments', 'settings', 'users', 'returns', 'quotes']
+  loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    exception when duplicate_object then
+      null;
+    end;
+  end loop;
+end $$;
+
+revoke all on function public.current_negocio_id() from public;
+revoke all on function public.my_negocio_id() from public;
+revoke all on function public.create_negocio(uuid, text) from public;
+revoke all on function public.ensure_negocio() from public;
+revoke all on function public.apply_stock_delta(uuid, text, numeric) from public;
+grant execute on function public.current_negocio_id() to authenticated;
+grant execute on function public.my_negocio_id() to authenticated;
+grant execute on function public.create_negocio(uuid, text) to authenticated;
+grant execute on function public.ensure_negocio() to authenticated;
+grant execute on function public.apply_stock_delta(uuid, text, numeric) to authenticated;
+grant execute on function public.claim_sync_membership() to authenticated;
+
 -- Después de crear tu usuario en Authentication, autoriza su sincronización:
 -- insert into public.sync_members (user_id) values ('UUID-DEL-USUARIO');
