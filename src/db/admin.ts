@@ -1,5 +1,7 @@
 import { db, enqueueSync, getSettings } from './database'
-import { getSupabase } from '../lib/supabase'
+import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
+import { claimSyncMembership, cleanPassword, getCloudIdentity, signUpCloud } from '../lib/cloudAuth'
+import { pullCloudData } from './cloudPull'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
 import { productLabel } from '../lib/sizes'
 import { adminPermissions, cleanAccessPin, effectivePermissions, hashPin, idleLockMinutes, newSalt, normalizePermissions, PERMISSIONS_VERSION, RESET_PERMISSION, pinHashNeedsUpgrade, verifyPin, type IdleLockMinutes } from '../lib/auth'
@@ -36,7 +38,7 @@ export async function loginWithPin(username: string, pin: string): Promise<AppUs
     throw new Error(`Demasiados intentos. Espera ${seconds} segundos.`)
   }
   const user = await db.users.where('username').equals(username.trim().toLowerCase()).first()
-  if (!user || !user.active) {
+  if (!user || !user.active || user.needsLocalPin || !user.pinHash) {
     const failures = guard.failures + 1
     writeLoginGuard(failures, failures >= 5 ? Date.now() + Math.min(60_000, 5_000 * (failures - 4)) : 0)
     throw new Error('Usuario o PIN incorrecto.')
@@ -99,14 +101,14 @@ export async function loginWithUserId(userId: number, pin: string): Promise<AppU
   assertLoginOpen()
   const user = await db.users.get(userId)
   const cleanPin = pin.trim()
-  if (!user?.active || !(await verifyPin(cleanPin, user.pinSalt, user.pinHash))) rejectLogin()
+  if (!user?.active || user.needsLocalPin || !user.pinHash || !(await verifyPin(cleanPin, user.pinSalt, user.pinHash))) rejectLogin()
   return finishLogin(user, cleanPin)
 }
 
 export async function loginWithQuickPin(pin: string): Promise<AppUser> {
   assertLoginOpen()
   const cleanPin = pin.trim()
-  const users = (await db.users.toArray()).filter((user) => user.active)
+  const users = (await db.users.toArray()).filter((user) => user.active && user.pinHash && !user.needsLocalPin)
   const matches: AppUser[] = []
   for (const user of users) {
     if (await verifyPin(cleanPin, user.pinSalt, user.pinHash)) matches.push(user)
@@ -120,18 +122,26 @@ export async function unlockWithPin(userId: number, pin: string): Promise<AppUse
   return loginWithUserId(userId, pin)
 }
 
-export async function createInitialAdmin(input: { name: string; username: string; phone: string; email: string; pin: string }): Promise<AppUser> {
-  if ((await db.users.count()) > 0) throw new Error('Este dispositivo ya tiene una cuenta. Inicia sesión.')
+export async function createInitialAdmin(input: { name: string; username: string; phone: string; email: string; pin: string; password: string; confirmPassword: string }): Promise<AppUser> {
+  if ((await db.users.filter((user) => Boolean(user.pinHash) && !user.needsLocalPin).count()) > 0) {
+    throw new Error('Este dispositivo ya tiene una cuenta. Inicia sesión.')
+  }
   const name = input.name.trim()
   const username = input.username.trim().toLowerCase()
   const phone = input.phone.trim()
   const email = cleanEmail(input.email)
   const pin = cleanAccessPin(input.pin)
+  const password = cleanPassword(input.password, input.confirmPassword)
   if (!name) throw new Error('Escribe tu nombre completo.')
   if (!username) throw new Error('Elige un nombre de usuario.')
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new Error('El usuario debe tener 3 a 32 caracteres: letras, números, punto, guion o guion bajo.')
   if (!phone) throw new Error('Escribe tu número de celular.')
   if (!email) throw new Error('Escribe un correo para recuperar el acceso.')
+  if (isSupabaseConfigured()) {
+    if (!navigator.onLine) throw new Error('Conéctate a internet para crear la cuenta y poder entrar desde otros dispositivos.')
+    await signUpCloud({ email, password, username, name, phone })
+    await claimSyncMembership()
+  }
   const pinSalt = newSalt()
   const id = await db.users.add({
     name,
@@ -141,6 +151,7 @@ export async function createInitialAdmin(input: { name: string; username: string
     pinSalt,
     pinHash: await hashPin(pin, pinSalt),
     pinLength: pin.length === 6 ? 6 : 4,
+    needsLocalPin: false,
     role: 'admin',
     primaryAdmin: true,
     idleLockMinutes: 0,
@@ -163,21 +174,86 @@ export async function findLocalUserByEmail(email: string): Promise<AppUser | und
   return users.sort((a, b) => Number(Boolean(b.primaryAdmin)) - Number(Boolean(a.primaryAdmin)))[0]
 }
 
-export async function loginWithCloudEmail(email: string): Promise<AppUser> {
-  const local = await findLocalUserByEmail(email)
-  if (local) return local
-  if ((await db.users.count()) > 0) {
+export async function findLocalUserByLogin(login: string): Promise<AppUser | undefined> {
+  const clean = login.trim().toLowerCase()
+  if (!clean) return undefined
+  if (clean.includes('@')) return findLocalUserByEmail(clean)
+  return db.users.where('username').equals(clean).first()
+}
+
+export async function prepareCloudAccess(email: string): Promise<{ email: string; user?: AppUser; needsPinSetup: boolean }> {
+  const clean = cleanEmail(email) ?? email.trim().toLowerCase()
+  await claimSyncMembership()
+  const localReady = (await db.users.filter((user) => Boolean(user.pinHash) && !user.needsLocalPin).count()) > 0
+  if (!localReady) await pullCloudData()
+  const local = (await findLocalUserByEmail(clean)) ?? (await findLocalUserByLogin(clean))
+  if (local?.pinHash && !local.needsLocalPin) return { email: clean, user: local, needsPinSetup: false }
+  if (local) return { email: clean, user: local, needsPinSetup: true }
+  if (localReady) {
     throw new Error('Ese correo no coincide con un perfil de este dispositivo. Entra con tu PIN o pide al administrador.')
   }
+  return { email: clean, needsPinSetup: true }
+}
+
+export async function activateDeviceAccess(input: { email: string; pin: string; confirm: string; name?: string; username?: string; phone?: string }): Promise<AppUser> {
+  const pin = cleanAccessPin(input.pin)
+  if (pin !== cleanAccessPin(input.confirm)) throw new Error('La confirmación no coincide con el PIN.')
+  const email = cleanEmail(input.email) ?? input.email.trim().toLowerCase()
+  const identity = await getCloudIdentity()
+  const hint = await cloudProfileHint(email)
+  let user = (await findLocalUserByEmail(email)) ?? (hint.username ? await db.users.where('username').equals(hint.username).first() : undefined)
+  const pinSalt = newSalt()
+  const pinHash = await hashPin(pin, pinSalt)
+  const pinLength = pin.length === 6 ? 6 : 4
+  if (user?.id) {
+    await db.users.update(user.id, { pinSalt, pinHash, pinLength, needsLocalPin: false, email: user.email || email, active: true })
+    const next = await db.users.get(user.id)
+    if (!next) throw new Error('No se pudo activar el PIN de este dispositivo.')
+    return next
+  }
+  const name = (input.name || hint.name || identity?.name || '').trim()
+  let username = (input.username || hint.username || identity?.username || '').trim().toLowerCase()
+  if (!username) username = (email.split('@')[0] ?? 'cuenta').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 32)
+  if (username.length < 3) username = 'cuenta'
+  if (!name) throw new Error('Escribe tu nombre para activar este dispositivo.')
+  const phone = (input.phone || hint.phone || identity?.phone || '').trim()
+  const id = await db.users.add({
+    name,
+    username,
+    phone: phone || undefined,
+    email,
+    pinSalt,
+    pinHash,
+    pinLength,
+    needsLocalPin: false,
+    role: 'admin',
+    primaryAdmin: true,
+    idleLockMinutes: 0,
+    permissions: adminPermissions(true),
+    permissionsVersion: PERMISSIONS_VERSION,
+    active: true,
+    createdAt: Date.now(),
+    syncStatus: 'pending',
+  })
+  await enqueueSync('users', id, 'upsert')
+  const created = await db.users.get(id)
+  if (!created) throw new Error('No se pudo activar el acceso en este dispositivo.')
+  return created
+}
+
+export async function loginWithCloudEmail(email: string): Promise<AppUser> {
+  const prepared = await prepareCloudAccess(email)
+  if (prepared.user && !prepared.needsPinSetup) return prepared.user
   throw new Error('NEED_DEVICE_PIN')
 }
 
 export async function cloudProfileHint(email: string): Promise<{ name: string; username: string; phone: string }> {
   const clean = cleanEmail(email) ?? email.trim()
-  let name = ''
-  let username = (clean.split('@')[0] ?? 'admin').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 32)
-  let phone = ''
-  if (username.length < 3) username = 'admin'
+  const identity = await getCloudIdentity()
+  let name = identity?.name ?? ''
+  let username = (identity?.username || clean.split('@')[0] || 'cuenta').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 32)
+  let phone = identity?.phone ?? ''
+  if (username.length < 3) username = 'cuenta'
   const supabase = getSupabase()
   if (!supabase) return { name, username, phone }
   const { data } = await supabase.from('users').select('name, username, phone, email').eq('email', clean).limit(1)

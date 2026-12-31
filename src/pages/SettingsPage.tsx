@@ -290,19 +290,19 @@ export function SettingsPage() {
               </div>
               {logoInfo ? <p className="text-xs text-slate-400">{logoInfo}</p> : null}
               <Field label="Nombre de la ferretería" help="Así aparece en el ticket y en el PDF. Ejemplo: Ferretería El Tornillo.">
-                <input value={form.storeName} onChange={(event) => patch({ storeName: event.target.value })} className="field" />
+                <input value={form.storeName} onChange={(event) => patch({ storeName: event.target.value })} className="field" placeholder="Mi Negocio" />
               </Field>
               <Field label="Lema" help="Una línea corta bajo el nombre. Ejemplo: Todo para tu obra.">
-                <input value={form.storeTagline} onChange={(event) => patch({ storeTagline: event.target.value })} className="field" />
+                <input value={form.storeTagline} onChange={(event) => patch({ storeTagline: event.target.value })} className="field" placeholder="Todo para tu obra" />
               </Field>
               <Field label="Dirección" help="Se imprime en el ticket. Ejemplo: 5a avenida 12-40, zona 1.">
-                <input value={form.storeAddress} onChange={(event) => patch({ storeAddress: event.target.value })} className="field" />
+                <input value={form.storeAddress} onChange={(event) => patch({ storeAddress: event.target.value })} className="field" placeholder="Dirección: Calle Principal, Zona 1" />
               </Field>
               <Field label="Teléfono" help="Opcional. Si lo registras, aparece en el encabezado del ticket y del PDF. Ejemplo: 5555 1234.">
-                <input value={form.storePhone} onChange={(event) => patch({ storePhone: event.target.value })} className="field" />
+                <input value={form.storePhone} onChange={(event) => patch({ storePhone: event.target.value })} className="field" placeholder="Tel. 0000-0000" />
               </Field>
               <Field label="RUC / NIT / RFC" help="Identificación fiscal del negocio. Déjalo vacío si todavía no lo usas en el ticket.">
-                <input value={form.taxId} onChange={(event) => patch({ taxId: event.target.value })} className="field" />
+                <input value={form.taxId} onChange={(event) => patch({ taxId: event.target.value })} className="field" placeholder="NIT / RFC" />
               </Field>
               <Field label="Costo de flete" help="Monto que se suma por defecto en el POS al elegir Envío a domicilio. El cajero puede ajustarlo en cada venta. Ejemplo: 25.">
                 <input value={drafts.deliveryFee} onChange={(event) => setDraft('deliveryFee', event.target.value)} className="field" inputMode="decimal" />

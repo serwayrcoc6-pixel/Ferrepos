@@ -1,5 +1,21 @@
 import { getSupabase, isSupabaseConfigured } from './supabase'
 
+function requireSupabase() {
+  if (!isSupabaseConfigured()) {
+    throw new Error('Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para conectar la nube.')
+  }
+  const supabase = getSupabase()
+  if (!supabase) throw new Error('Supabase no está configurado.')
+  return supabase
+}
+
+export function cleanPassword(password: string, confirm?: string): string {
+  const clean = password.trim()
+  if (clean.length < 6) throw new Error('La contraseña debe tener al menos 6 caracteres.')
+  if (confirm !== undefined && clean !== confirm.trim()) throw new Error('La confirmación no coincide con la contraseña.')
+  return clean
+}
+
 export async function getCloudEmail(): Promise<string | null> {
   const supabase = getSupabase()
   if (!supabase) return null
@@ -14,17 +30,75 @@ export async function hasCloudSession(): Promise<boolean> {
   return Boolean(data.session)
 }
 
-export async function signInCloud(email: string, password: string): Promise<string> {
-  if (!isSupabaseConfigured()) {
-    throw new Error('Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para conectar la nube.')
-  }
+export async function getCloudIdentity(): Promise<{ email: string; username: string; name: string; phone: string } | null> {
   const supabase = getSupabase()
-  if (!supabase) throw new Error('Supabase no está configurado.')
-  const trimmed = email.trim()
-  if (!trimmed || !password) throw new Error('Escribe el correo electrónico y la contraseña.')
-  const { data, error } = await supabase.auth.signInWithPassword({ email: trimmed, password })
+  if (!supabase) return null
+  const { data } = await supabase.auth.getSession()
+  const user = data.session?.user
+  if (!user) return null
+  const meta = user.user_metadata ?? {}
+  return {
+    email: user.email ?? '',
+    username: typeof meta.username === 'string' ? meta.username : '',
+    name: typeof meta.name === 'string' ? meta.name : '',
+    phone: typeof meta.phone === 'string' ? meta.phone : '',
+  }
+}
+
+export async function resolveCloudEmail(login: string, localEmail?: string | null): Promise<string> {
+  const trimmed = login.trim()
+  if (!trimmed) throw new Error('Escribe tu usuario o correo.')
+  if (trimmed.includes('@')) return trimmed.toLowerCase()
+  if (localEmail?.includes('@')) return localEmail.trim().toLowerCase()
+  const supabase = getSupabase()
+  if (supabase) {
+    const { data, error } = await supabase.rpc('resolve_login_email', { login: trimmed.toLowerCase() })
+    if (!error && typeof data === 'string' && data.includes('@')) return data.toLowerCase()
+  }
+  throw new Error('No encontramos ese usuario. Escribe el correo de la cuenta o actualiza el esquema de Supabase.')
+}
+
+export async function signInCloud(login: string, password: string, localEmail?: string | null): Promise<string> {
+  const supabase = requireSupabase()
+  if (!password) throw new Error('Escribe el usuario o correo y la contraseña.')
+  const email = await resolveCloudEmail(login, localEmail)
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password })
   if (error) throw new Error(error.message || 'No se pudo conectar a la nube.')
-  return data.user?.email || trimmed
+  return data.user?.email || email
+}
+
+export async function signUpCloud(input: { email: string; password: string; username: string; name: string; phone: string }): Promise<string> {
+  const supabase = requireSupabase()
+  const email = input.email.trim().toLowerCase()
+  const password = cleanPassword(input.password)
+  const { data, error } = await supabase.auth.signUp({
+    email,
+    password,
+    options: { data: { username: input.username, name: input.name, phone: input.phone } },
+  })
+  if (error) {
+    const message = error.message || 'No se pudo crear la cuenta en la nube.'
+    if (/already|registered|exists/i.test(message)) throw new Error('Ese correo ya tiene una cuenta. Inicia sesión.')
+    throw new Error(message)
+  }
+  if (!data.session) {
+    const signed = await supabase.auth.signInWithPassword({ email, password })
+    if (signed.error || !signed.data.session) {
+      throw new Error('Revisa tu correo para confirmar la cuenta y luego inicia sesión.')
+    }
+  }
+  return data.user?.email || email
+}
+
+export async function claimSyncMembership(): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase) return
+  const { error } = await supabase.rpc('claim_sync_membership')
+  if (!error) return
+  if (error.code === 'PGRST202' || /could not find the function/i.test(error.message)) {
+    return
+  }
+  throw new Error(error.message || 'Esta cuenta no está autorizada para sincronizar el negocio.')
 }
 
 export async function signOutCloud(): Promise<void> {
@@ -34,15 +108,10 @@ export async function signOutCloud(): Promise<void> {
   if (error) throw new Error(error.message || 'No se pudo desconectar la nube.')
 }
 
-export async function recoverCloudPassword(email: string): Promise<void> {
-  if (!isSupabaseConfigured()) {
-    throw new Error('Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para recuperar el acceso.')
-  }
-  const supabase = getSupabase()
-  if (!supabase) throw new Error('Supabase no está configurado.')
-  const trimmed = email.trim()
-  if (!trimmed) throw new Error('Escribe el correo electrónico para recuperar el acceso.')
+export async function recoverCloudPassword(login: string): Promise<void> {
+  const supabase = requireSupabase()
+  const email = await resolveCloudEmail(login)
   const redirectTo = `${window.location.origin}${window.location.pathname}`
-  const { error } = await supabase.auth.resetPasswordForEmail(trimmed, { redirectTo })
+  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo })
   if (error) throw new Error(error.message || 'No se pudo enviar el correo de recuperación.')
 }

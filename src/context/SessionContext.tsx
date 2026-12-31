@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/database'
-import { createInitialAdmin, loginWithCloudEmail, loginWithPin, loginWithQuickPin, loginWithUserId, unlockWithPin } from '../db/admin'
+import { syncPending } from '../db/sync'
+import { activateDeviceAccess, createInitialAdmin, loginWithPin, loginWithQuickPin, loginWithUserId, prepareCloudAccess, unlockWithPin } from '../db/admin'
 import { endSession, restoreSession, setActor, startSession } from '../lib/access'
 import { can, effectivePermissions, isAdmin, PERMISSIONS_VERSION, RESET_PERMISSION } from '../lib/auth'
 import { EMPLOYEE_PERMISSIONS, type AppUser, type Permission, type StaffRole } from '../types'
@@ -20,8 +21,9 @@ interface SessionValue {
   login: (username: string, pin: string) => Promise<void>
   loginUser: (userId: number, pin: string) => Promise<void>
   loginQuickPin: (pin: string) => Promise<void>
-  createAdmin: (input: { name: string; username: string; phone: string; email: string; pin: string }) => Promise<void>
-  loginCloud: (email: string) => Promise<void>
+  createAdmin: (input: { name: string; username: string; phone: string; email: string; pin: string; password: string; confirmPassword: string }) => Promise<void>
+  loginCloud: (email: string) => Promise<{ email: string; userId?: number; needsPinSetup: boolean }>
+  activateDevice: (input: { email: string; pin: string; confirm: string; name?: string; username?: string; phone?: string }) => Promise<void>
   logout: () => void
   locked: boolean
   lock: () => void
@@ -129,9 +131,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       createAdmin: async (input) => {
         await enter(await createInitialAdmin(input))
+        void syncPending().catch(() => undefined)
       },
       loginCloud: async (email) => {
-        await enter(await loginWithCloudEmail(email))
+        const prepared = await prepareCloudAccess(email)
+        return { email: prepared.email, userId: prepared.user?.id, needsPinSetup: prepared.needsPinSetup }
+      },
+      activateDevice: async (input) => {
+        await enter(await activateDeviceAccess(input))
+        void syncPending().catch(() => undefined)
       },
       logout: () => {
         sessionStorage.removeItem(ROLE_KEY)

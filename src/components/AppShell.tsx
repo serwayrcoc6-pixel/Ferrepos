@@ -303,13 +303,13 @@ export function AppShell() {
     <div className="flex min-h-screen w-full flex-col md:flex-row">
       {posMode ? null : (
       <aside className="glass sticky top-0 z-20 hidden h-screen w-60 shrink-0 flex-col border-r border-white/10 p-3 md:flex">
-        <div className="mb-3 flex shrink-0 items-center gap-3 px-2">
+        <button type="button" onClick={() => navigate('/')} className="mb-3 flex shrink-0 items-center gap-3 px-2 text-left" aria-label="Ir a Resumen">
           <StoreLogo logo={settings?.logo} name={settings?.storeName ?? 'FerrePOS'} />
           <div className="min-w-0">
             <p className="text-xs uppercase tracking-[0.28em] text-cyan-300">Ferretería</p>
             <h1 className="mt-1 truncate text-xl font-semibold tracking-tight">{settings?.storeName ?? 'FerrePOS'}</h1>
           </div>
-        </div>
+        </button>
         {nav}
         <div className="mt-3 shrink-0 space-y-2">
           {syncMessage ? <p role="status" className="rounded-xl bg-white/5 p-2 text-xs text-slate-400">{syncMessage}</p> : null}
@@ -404,6 +404,15 @@ export function AppShell() {
                 <span className="text-xs font-semibold">Mi cuenta</span>
                 <span className="hidden max-w-28 truncate text-[11px] text-slate-400 sm:block">{session.activeRole ? session.user?.roleName : session.user?.name}</span>
               </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              aria-label="Ir a Resumen"
+              title="Resumen"
+              className="rounded-xl p-0.5 hover:bg-white/10"
+            >
+              <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-9 w-9" fallback />
             </button>
           </div>
         </header>

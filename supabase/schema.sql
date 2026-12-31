@@ -698,5 +698,51 @@ create policy "ferrepos photos update" on storage.objects
   using (bucket_id = 'product-photos' and exists (select 1 from public.sync_members member where member.user_id = auth.uid()))
   with check (bucket_id = 'product-photos' and exists (select 1 from public.sync_members member where member.user_id = auth.uid()));
 
+-- Resuelve usuario o correo para el inicio de sesión multi-dispositivo.
+create or replace function public.resolve_login_email(login text)
+returns text
+language sql
+security definer
+set search_path = public
+as $$
+  select email
+  from public.users
+  where email is not null
+    and (
+      lower(username) = lower(trim(login))
+      or lower(email) = lower(trim(login))
+    )
+  limit 1;
+$$;
+
+revoke all on function public.resolve_login_email(text) from public;
+grant execute on function public.resolve_login_email(text) to anon, authenticated;
+
+-- El primer administrador autenticado queda autorizado para sincronizar.
+-- Las cuentas siguientes solo entran si ya están en sync_members.
+create or replace function public.claim_sync_membership()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para sincronizar.';
+  end if;
+  if exists (select 1 from public.sync_members where user_id = auth.uid()) then
+    return;
+  end if;
+  if not exists (select 1 from public.sync_members) then
+    insert into public.sync_members (user_id) values (auth.uid());
+    return;
+  end if;
+  raise exception 'Esta cuenta no está autorizada para sincronizar el negocio.';
+end;
+$$;
+
+revoke all on function public.claim_sync_membership() from public;
+grant execute on function public.claim_sync_membership() to authenticated;
+
 -- Después de crear tu usuario en Authentication, autoriza su sincronización:
 -- insert into public.sync_members (user_id) values ('UUID-DEL-USUARIO');

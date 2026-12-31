@@ -1253,6 +1253,8 @@ export async function saveStoreSettings(settings: AppSettings): Promise<void> {
   if (settings.storePhone.trim() && !/^[\d\s()+.-]{5,25}$/.test(settings.storePhone.trim())) throw new Error('Revisa el teléfono del negocio.')
   const current = await getSettings()
   await db.settings.put({ ...settings, id: 'main', creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, macros: current.macros })
+  const { pushStoreSettings } = await import('./cloudPull')
+  void pushStoreSettings()
 }
 
 export async function lastSaleId(): Promise<number> {

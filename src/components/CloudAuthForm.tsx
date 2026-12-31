@@ -74,18 +74,17 @@ export function CloudAuthForm({ onConnected }: { onConnected?: (email: string) =
       </p>
       <p className="text-xs text-slate-400">
         {configured
-          ? 'Usa el correo y la contraseña de tu cuenta de Supabase Auth para sincronizar con la nube.'
+          ? 'Usa el usuario o correo y la contraseña de tu cuenta para sincronizar con la nube.'
           : 'Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para conectar la nube. Mientras tanto, FerrePOS sigue en modo local.'}
       </p>
       <label className="text-xs text-slate-400">
-        Correo electrónico
+        Usuario o correo
         <input
           value={correo}
           onChange={(event) => setCorreo(event.target.value)}
           className="field mt-1"
-          type="email"
           autoComplete="username"
-          placeholder="correo@ejemplo.com"
+          placeholder="Usuario o correo"
           required
         />
       </label>

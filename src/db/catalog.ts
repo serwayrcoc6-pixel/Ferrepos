@@ -7,7 +7,6 @@ export async function ensureCatalog(): Promise<void> {
   const now = Date.now()
   if ((await db.warehouses.count()) === 0) {
     await db.warehouses.add({ name: 'Principal', active: true, updatedAt: now })
-    if (!(await db.meta.get('production-mode'))) await db.warehouses.add({ name: 'Bodega', active: true, updatedAt: now })
   }
   if ((await db.categories.count()) === 0) {
     await db.categories.add({ name: 'General', updatedAt: now })

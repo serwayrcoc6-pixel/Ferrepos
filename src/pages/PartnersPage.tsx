@@ -407,7 +407,7 @@ export function PartnersPage() {
 
         <section className="glass rounded-3xl p-5">
           <h3 className="text-lg font-semibold">{editing ? 'Editar socio' : 'Nuevo socio'}</h3>
-          <p className="mt-1 text-xs text-slate-500">Los socios de ejemplo, Socio A 60% y Socio B 40%, ya vienen cargados. Puedes cambiarlos a 50% y 50%.</p>
+          <p className="mt-1 text-xs text-slate-500">Agrega a cada socio con su porcentaje. El total activo debe quedar en 100% o menos mientras completas el registro.</p>
           <div className="mt-4 grid gap-3">
             <input value={name} onChange={(event) => setName(event.target.value)} className="field" placeholder="Nombre del socio" />
             <input value={percent} onChange={(event) => setPercent(event.target.value)} className="field" inputMode="decimal" placeholder="Porcentaje acordado" />

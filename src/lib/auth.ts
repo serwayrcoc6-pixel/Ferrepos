@@ -31,6 +31,7 @@ export async function hashPin(pin: string, salt: string): Promise<string> {
 }
 
 export async function verifyPin(pin: string, salt: string, stored: string): Promise<boolean> {
+  if (!salt || !stored) return false
   if (stored.startsWith('pbkdf2$')) {
     const next = await hashPin(pin, salt)
     return next === stored

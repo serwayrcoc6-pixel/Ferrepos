@@ -40,9 +40,9 @@ import type {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   id: 'main',
-  storeName: 'Mi Negocio POS',
-  storeTagline: 'Punto de venta',
-  storeAddress: 'Calle Ejemplo 123, Local 1',
+  storeName: '',
+  storeTagline: '',
+  storeAddress: '',
   storePhone: '',
   taxId: '',
   ticketWidth: 80,
@@ -67,7 +67,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   modules: { ...DEFAULT_MODULES },
   backupEvery: 24,
   backupUnit: 'hours',
-  deliveryFee: 25,
+  deliveryFee: 0,
   deliveryZones: [],
   pdf: { ...DEFAULT_PDF },
   ticket: { ...DEFAULT_TICKET },

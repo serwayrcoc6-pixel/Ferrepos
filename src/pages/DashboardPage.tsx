@@ -306,7 +306,7 @@ export function DashboardPage() {
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs uppercase tracking-[0.24em] text-cyan-300">Tablero ejecutivo</p>
-          <h2 className="mt-1 text-3xl font-semibold">Dashboard</h2>
+          <h2 className="mt-1 text-3xl font-semibold">Resumen</h2>
           <p className="mt-1 text-sm text-slate-400">
             Indicadores del periodo según tus permisos. Los datos de ejemplo viven en este dispositivo.
           </p>
