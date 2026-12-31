@@ -46,7 +46,7 @@ Punto de venta e inventario para ferretería. Abre al instante sin internet: el 
 - Devoluciones con inspección obligatoria, destino a stock o merma y reembolso en efectivo de la caja abierta, tarjeta, transferencia o saldo a favor en puntos o crédito.
 - PWA instalable en Windows y Android. Cuando hay una versión nueva, la barra superior muestra “Nueva versión disponible” y el cajero decide cuándo recargar con “Actualizar ahora”.
 
-La primera vez aparece la pantalla de bienvenida para crear la cuenta del administrador con usuario o correo, contraseña y PIN. En otro equipo o navegador se entra con usuario o correo y contraseña, se descargan los datos de la nube y se activa un PIN local. Después, cada persona entra tocando su perfil y escribiendo su PIN. El nombre de usuario queda fijo. En Mi cuenta → Seguridad se puede pedir el PIN a los 5 o 15 minutos de inactividad; el carrito se conserva. El administrador principal no se edita ni se borra desde Usuarios. Un negocio nuevo empieza vacío, sin productos ni ventas de ejemplo.
+La primera vez aparece la pantalla de bienvenida con Iniciar Sesión y Crear Cuenta de Administrador. El administrador crea empleados con correo, usuario, contraseña temporal y PIN. El empleado entra con correo o usuario, contraseña y PIN; si la clave es temporal, debe crear su contraseña personal antes de operar. Después, en ese dispositivo, puede entrar con el PIN. En Mi cuenta → Seguridad se puede pedir el PIN a los 5 o 15 minutos de inactividad; el carrito se conserva. El administrador principal no se edita ni se borra desde Usuarios. Un negocio nuevo empieza vacío, sin usuarios ni ventas de ejemplo.
 
 ## Permisos, tallas, pago contra entrega y folios
 

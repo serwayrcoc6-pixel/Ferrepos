@@ -172,7 +172,16 @@ async function pushQueueItem(itemId: number): Promise<void> {
         permissions: user.permissions,
         active: user.active,
         created_at: new Date(user.createdAt).toISOString(),
-      }, { phone: user.phone ?? null, address: user.address ?? null, email: user.email ?? null, email_notifications: Boolean(user.emailNotifications) })
+      }, {
+        phone: user.phone ?? null,
+        address: user.address ?? null,
+        email: user.email ?? null,
+        email_notifications: Boolean(user.emailNotifications),
+        pin_salt: user.pinSalt || null,
+        pin_hash: user.pinHash || null,
+        pin_length: user.pinLength ?? null,
+        debe_cambiar_password: Boolean(user.debeCambiarPassword),
+      })
       if (error) throw error
       await db.users.update(user.id!, { syncStatus: 'synced' })
     },

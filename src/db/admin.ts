@@ -1,6 +1,6 @@
 import { db, enqueueSync, getSettings } from './database'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
-import { claimSyncMembership, cleanPassword, getCloudIdentity, signUpCloud } from '../lib/cloudAuth'
+import { claimSyncMembership, cleanPassword, getCloudIdentity, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
 import { pullCloudData } from './cloudPull'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
 import { productLabel } from '../lib/sizes'
@@ -38,7 +38,7 @@ export async function loginWithPin(username: string, pin: string): Promise<AppUs
     throw new Error(`Demasiados intentos. Espera ${seconds} segundos.`)
   }
   const user = await db.users.where('username').equals(username.trim().toLowerCase()).first()
-  if (!user || !user.active || user.needsLocalPin || !user.pinHash) {
+  if (!user || !user.active || user.needsLocalPin || !user.pinHash || user.debeCambiarPassword || user.deviceReady === false) {
     const failures = guard.failures + 1
     writeLoginGuard(failures, failures >= 5 ? Date.now() + Math.min(60_000, 5_000 * (failures - 4)) : 0)
     throw new Error('Usuario o PIN incorrecto.')
@@ -101,14 +101,16 @@ export async function loginWithUserId(userId: number, pin: string): Promise<AppU
   assertLoginOpen()
   const user = await db.users.get(userId)
   const cleanPin = pin.trim()
-  if (!user?.active || user.needsLocalPin || !user.pinHash || !(await verifyPin(cleanPin, user.pinSalt, user.pinHash))) rejectLogin()
+  if (!user?.active || user.needsLocalPin || !user.pinHash || user.debeCambiarPassword || user.deviceReady === false || !(await verifyPin(cleanPin, user.pinSalt, user.pinHash))) {
+    rejectLogin(user?.debeCambiarPassword || user?.deviceReady === false ? 'Entra con tu usuario o correo, contraseña y PIN para activar este dispositivo.' : 'PIN incorrecto.')
+  }
   return finishLogin(user, cleanPin)
 }
 
 export async function loginWithQuickPin(pin: string): Promise<AppUser> {
   assertLoginOpen()
   const cleanPin = pin.trim()
-  const users = (await db.users.toArray()).filter((user) => user.active && user.pinHash && !user.needsLocalPin)
+  const users = (await db.users.toArray()).filter((user) => user.active && user.pinHash && !user.needsLocalPin && !user.debeCambiarPassword && user.deviceReady !== false)
   const matches: AppUser[] = []
   for (const user of users) {
     if (await verifyPin(cleanPin, user.pinSalt, user.pinHash)) matches.push(user)
@@ -143,6 +145,7 @@ export async function createInitialAdmin(input: { name: string; username: string
     await claimSyncMembership()
   }
   const pinSalt = newSalt()
+  const passwordSalt = newSalt()
   const id = await db.users.add({
     name,
     username,
@@ -151,6 +154,10 @@ export async function createInitialAdmin(input: { name: string; username: string
     pinSalt,
     pinHash: await hashPin(pin, pinSalt),
     pinLength: pin.length === 6 ? 6 : 4,
+    passwordSalt,
+    passwordHash: await hashPin(password, passwordSalt),
+    debeCambiarPassword: false,
+    deviceReady: true,
     needsLocalPin: false,
     role: 'admin',
     primaryAdmin: true,
@@ -303,6 +310,7 @@ export async function saveUser(input: ContactInfo & {
   name: string
   username: string
   pin?: string
+  password?: string
   role: UserRole
   roleId?: number
   permissions: Permission[]
@@ -314,6 +322,8 @@ export async function saveUser(input: ContactInfo & {
   const name = input.name.trim()
   const username = input.id ? '' : input.username.trim().toLowerCase()
   if (!name || (!input.id && !username)) throw new Error('Nombre y usuario son obligatorios.')
+  if (!input.id && !cleanEmail(input.email)) throw new Error('El correo electrónico es obligatorio.')
+  if (!input.id && !input.password?.trim()) throw new Error('Genera una contraseña temporal para el usuario.')
   if (!input.id) {
     const duplicate = await db.users.where('username').equals(username).first()
     if (duplicate) throw new Error('Ese usuario ya existe.')
@@ -373,15 +383,28 @@ export async function saveUser(input: ContactInfo & {
   }
 
   const pin = cleanAccessPin(input.pin ?? '')
+  const password = cleanPassword(input.password ?? '')
+  const email = cleanEmail(input.email)
+  if (!email) throw new Error('El correo electrónico es obligatorio.')
+  if (isSupabaseConfigured()) {
+    if (!navigator.onLine) throw new Error('Conéctate a internet para crear el usuario y enviarle el acceso.')
+    await signUpInvitedUser({ email, password, username, name, phone: contact.phone })
+  }
   const pinSalt = newSalt()
+  const passwordSalt = newSalt()
   const id = await db.users.add({
     ...contact,
     ...extra,
     name,
     username,
+    email,
     pinSalt,
     pinHash: await hashPin(pin, pinSalt),
     pinLength: pin.length === 6 ? 6 : 4,
+    passwordSalt,
+    passwordHash: await hashPin(password, passwordSalt),
+    debeCambiarPassword: true,
+    deviceReady: false,
     idleLockMinutes: 0,
     role: input.role,
     roleId: input.role === 'admin' ? undefined : input.roleId,
@@ -394,6 +417,53 @@ export async function saveUser(input: ContactInfo & {
   })
   await enqueueSync('users', id, 'upsert')
   return id
+}
+
+export async function loginWithPasswordAndPin(input: { login: string; password: string; pin: string }): Promise<AppUser> {
+  assertLoginOpen()
+  const login = input.login.trim()
+  const password = input.password
+  const pin = cleanAccessPin(input.pin)
+  if (!login || !password) throw new Error('Escribe tu usuario o correo, la contraseña y el PIN.')
+  let local = await findLocalUserByLogin(login)
+  let cloudOk = false
+  if (isSupabaseConfigured() && navigator.onLine) {
+    const email = await signInCloud(login, password, local?.email)
+    cloudOk = true
+    await claimSyncMembership()
+    if (!local || local.needsLocalPin || !local.pinHash) await pullCloudData()
+    local = (await findLocalUserByEmail(email)) ?? (await findLocalUserByLogin(login)) ?? local
+  }
+  const localPasswordOk = Boolean(local?.passwordHash && local.passwordSalt && (await verifyPin(password, local.passwordSalt, local.passwordHash)))
+  if (!cloudOk && !localPasswordOk) rejectLogin('Usuario, contraseña o PIN incorrecto.')
+  if (!local?.active || !local.id) rejectLogin('Usuario, contraseña o PIN incorrecto.')
+  if (!local.pinHash || !(await verifyPin(pin, local.pinSalt, local.pinHash))) rejectLogin('Usuario, contraseña o PIN incorrecto.')
+  if (!local.passwordHash) {
+    const passwordSalt = newSalt()
+    const passwordHash = await hashPin(password, passwordSalt)
+    await db.users.update(local.id, { passwordSalt, passwordHash })
+    local = { ...local, passwordSalt, passwordHash }
+  }
+  return finishLogin(local, pin)
+}
+
+export async function completePasswordChange(userId: number, password: string, confirm: string): Promise<AppUser> {
+  const user = await db.users.get(userId)
+  if (!user?.id) throw new Error('Tu usuario ya no existe.')
+  const clean = cleanPassword(password, confirm)
+  if (isSupabaseConfigured() && navigator.onLine) await updateCloudPassword(clean)
+  const passwordSalt = newSalt()
+  await db.users.update(user.id, {
+    passwordSalt,
+    passwordHash: await hashPin(clean, passwordSalt),
+    debeCambiarPassword: false,
+    deviceReady: true,
+    syncStatus: 'pending',
+  })
+  await enqueueSync('users', user.id, 'upsert')
+  const next = await db.users.get(user.id)
+  if (!next) throw new Error('No se pudo guardar la nueva contraseña.')
+  return next
 }
 
 export async function deleteUser(id: number): Promise<void> {

@@ -1,3 +1,4 @@
+import { createClient } from '@supabase/supabase-js'
 import { getSupabase, isSupabaseConfigured } from './supabase'
 
 function requireSupabase() {
@@ -65,6 +66,39 @@ export async function signInCloud(login: string, password: string, localEmail?: 
   const { data, error } = await supabase.auth.signInWithPassword({ email, password })
   if (error) throw new Error(error.message || 'No se pudo conectar a la nube.')
   return data.user?.email || email
+}
+
+export function generateTempPassword(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%'
+  const bytes = crypto.getRandomValues(new Uint8Array(12))
+  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('')
+}
+
+export async function signUpInvitedUser(input: { email: string; password: string; username: string; name: string; phone?: string }): Promise<void> {
+  if (!isSupabaseConfigured()) return
+  const url = import.meta.env.VITE_SUPABASE_URL
+  const key = import.meta.env.VITE_SUPABASE_ANON_KEY
+  if (!url || !key) return
+  const isolated = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
+  const email = input.email.trim().toLowerCase()
+  const password = cleanPassword(input.password)
+  const { error } = await isolated.auth.signUp({
+    email,
+    password,
+    options: { data: { username: input.username, name: input.name, phone: input.phone ?? '' } },
+  })
+  if (error) {
+    const message = error.message || 'No se pudo crear la cuenta del empleado en la nube.'
+    if (/already|registered|exists/i.test(message)) throw new Error('Ese correo ya tiene una cuenta en la nube.')
+    throw new Error(message)
+  }
+}
+
+export async function updateCloudPassword(password: string): Promise<void> {
+  const supabase = requireSupabase()
+  const clean = cleanPassword(password)
+  const { error } = await supabase.auth.updateUser({ password: clean })
+  if (error) throw new Error(error.message || 'No se pudo actualizar la contraseña.')
 }
 
 export async function signUpCloud(input: { email: string; password: string; username: string; name: string; phone: string }): Promise<string> {

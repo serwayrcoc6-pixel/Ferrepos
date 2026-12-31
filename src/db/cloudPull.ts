@@ -66,6 +66,7 @@ export async function pullCloudData(): Promise<number> {
           email: text(row.email) || existing.email,
           phone: text(row.phone) || existing.phone,
           active: row.active !== false,
+          debeCambiarPassword: Boolean(row.debe_cambiar_password) || existing.debeCambiarPassword,
           syncStatus: existing.syncStatus === 'pending' ? 'pending' : 'synced',
         })
       }
@@ -73,13 +74,17 @@ export async function pullCloudData(): Promise<number> {
       continue
     }
     const role = text(row.role) === 'admin' ? 'admin' : 'employee'
+    const remotePinHash = text(row.pin_hash)
+    const remotePinSalt = text(row.pin_salt)
     const record: AppUser = {
       name: text(row.name) || username,
       username,
-      pinSalt: existing?.pinSalt ?? '',
-      pinHash: existing?.pinHash ?? '',
-      pinLength: existing?.pinLength,
-      needsLocalPin: !existing?.pinHash,
+      pinSalt: existing?.pinSalt || remotePinSalt,
+      pinHash: existing?.pinHash || remotePinHash,
+      pinLength: existing?.pinLength ?? (num(row.pin_length) === 6 ? 6 : num(row.pin_length) === 4 ? 4 : undefined),
+      needsLocalPin: !(existing?.pinHash || remotePinHash),
+      debeCambiarPassword: Boolean(row.debe_cambiar_password),
+      deviceReady: false,
       role,
       roleId: row.role_id == null ? undefined : num(row.role_id),
       roleName: text(row.role_name) || undefined,
@@ -95,7 +100,7 @@ export async function pullCloudData(): Promise<number> {
       createdAt: stamp(row.created_at),
       syncStatus: 'synced',
     }
-    if (existing?.id) await db.users.put({ ...record, id: existing.id, pinSalt: existing.pinSalt, pinHash: existing.pinHash, needsLocalPin: !existing.pinHash, pinLength: existing.pinLength })
+    if (existing?.id) await db.users.put({ ...record, id: existing.id, pinSalt: existing.pinSalt || record.pinSalt, pinHash: existing.pinHash || record.pinHash, needsLocalPin: !(existing.pinHash || record.pinHash), pinLength: existing.pinLength ?? record.pinLength, deviceReady: existing.deviceReady ?? false, passwordSalt: existing.passwordSalt, passwordHash: existing.passwordHash })
     else await putByLocalId(db.users, localId, record)
     pulled += 1
   }

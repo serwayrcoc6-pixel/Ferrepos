@@ -1,67 +1,58 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { KeyRound, LogIn, ShieldPlus, UserRound } from 'lucide-react'
+import { KeyRound, LogIn, ShieldPlus } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { PinPad } from '../components/PinPad'
 import { StoreLogo } from '../components/StoreLogo'
-import { UserAvatar } from '../components/ProfilePanel'
 import { UpdateBanner } from '../components/UpdateBanner'
 import { useSession } from '../context/SessionContext'
-import { cloudProfileHint, findLocalUserByLogin } from '../db/admin'
 import { db, getSettings } from '../db/database'
-import { recoverCloudPassword, signInCloud } from '../lib/cloudAuth'
+import { recoverCloudPassword } from '../lib/cloudAuth'
 import { isPrivateBrowsing } from '../lib/privateMode'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser } from '../types'
 
-type AccessView = 'welcome' | 'profiles' | 'pin' | 'quick' | 'create' | 'cloud' | 'recover' | 'activate'
+type AccessView = 'welcome' | 'pin' | 'quick' | 'create' | 'login' | 'recover'
 
-function roleLabel(user: AppUser): string {
-  if (user.role === 'admin') return user.primaryAdmin ? 'Administrador principal' : 'Administrador'
-  return user.roleName || 'Empleado'
-}
-
-function hasLocalPin(user: AppUser): boolean {
-  return Boolean(user.active && user.pinHash && !user.needsLocalPin)
+function canQuickLogin(user: AppUser): boolean {
+  return Boolean(user.active && user.pinHash && !user.needsLocalPin && !user.debeCambiarPassword && user.deviceReady !== false)
 }
 
 export function LoginPage() {
-  const { loginUser, loginQuickPin, loginCloud, createAdmin, activateDevice } = useSession()
+  const { loginQuickPin, createAdmin, loginPasswordPin, completePasswordChange, enterUser } = useSession()
   const settings = useLiveQuery(() => getSettings())
   const users = useLiveQuery(async () => {
-    const list = await db.users.filter(hasLocalPin).toArray()
-    return list.sort((a, b) => {
-      if (a.role !== b.role) return a.role === 'admin' ? -1 : 1
-      return a.name.localeCompare(b.name, 'es')
-    })
+    const list = await db.users.filter(canQuickLogin).toArray()
+    return list.sort((a, b) => a.name.localeCompare(b.name, 'es'))
   }, [])
   const ready = users !== undefined
-  const firstSetup = ready && users.length === 0
+  const [hasAnyUser, setHasAnyUser] = useState(false)
   const [privateMode, setPrivateMode] = useState(false)
   const [view, setView] = useState<AccessView>('welcome')
-  const [selected, setSelected] = useState<AppUser | null>(null)
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [form, setForm] = useState({ name: '', username: '', phone: '', email: '', password: '', confirmPassword: '', pin: '', confirm: '' })
-  const [cloud, setCloud] = useState({ login: '', password: '' })
-  const [activate, setActivate] = useState({ email: '', pin: '', confirm: '' })
-  const onboarding = firstSetup || privateMode
+  const [login, setLogin] = useState({ login: '', password: '', pin: '' })
+  const [pending, setPending] = useState<AppUser | null>(null)
+  const [nextPassword, setNextPassword] = useState({ password: '', confirm: '' })
+  const onboarding = (ready && users.length === 0 && !hasAnyUser) || privateMode
 
   useEffect(() => {
     void isPrivateBrowsing().then(setPrivateMode)
   }, [])
 
+  useEffect(() => {
+    void db.users.count().then((count) => setHasAnyUser(count > 0))
+  }, [users])
+
   const title = useMemo(() => {
     if (view === 'create') return 'Crear cuenta de administrador'
-    if (view === 'cloud') return 'Iniciar sesión'
+    if (view === 'login') return 'Iniciar sesión'
     if (view === 'recover') return 'Recuperar acceso'
-    if (view === 'activate') return 'Activa el PIN de este dispositivo'
-    if (view === 'profiles') return 'Elige tu perfil'
-    if (view === 'pin') return selected?.name ?? 'Escribe tu PIN'
-    if (view === 'quick') return 'Acceso rápido por PIN'
+    if (view === 'quick' || view === 'pin') return 'Acceso rápido por PIN'
     return onboarding ? 'Configura FerrePOS' : 'Bienvenido'
-  }, [onboarding, selected?.name, view])
+  }, [onboarding, view])
 
   async function run(task: () => Promise<void>) {
     setBusy(true)
@@ -75,18 +66,6 @@ export function LoginPage() {
     } finally {
       setBusy(false)
     }
-  }
-
-  function openProfiles() {
-    setSelected(null)
-    setPin('')
-    setError('')
-    setView(firstSetup ? 'create' : 'profiles')
-  }
-
-  async function submitPin() {
-    if (!selected?.id) return
-    await run(() => loginUser(selected.id!, pin))
   }
 
   async function submitQuickPin() {
@@ -106,61 +85,35 @@ export function LoginPage() {
     await run(() => createAdmin(form))
   }
 
-  async function handleCloud(event: FormEvent) {
+  async function handleLogin(event: FormEvent) {
     event.preventDefault()
     await run(async () => {
-      const local = await findLocalUserByLogin(cloud.login)
-      const email = await signInCloud(cloud.login, cloud.password, local?.email)
-      setCloud((current) => ({ ...current, password: '' }))
-      const prepared = await loginCloud(email)
-      if (prepared.needsPinSetup) {
-        const hint = await cloudProfileHint(email)
-        setForm((current) => ({
-          ...current,
-          name: hint.name,
-          username: hint.username,
-          phone: hint.phone,
-          email,
-        }))
-        setActivate({ email, pin: '', confirm: '' })
-        setNotice('Cuenta validada. Crea el PIN de este dispositivo para el acceso rápido local.')
-        setView('activate')
+      const user = await loginPasswordPin(login)
+      setLogin((current) => ({ ...current, password: '', pin: '' }))
+      if (user.debeCambiarPassword) {
+        setPending(user)
+        setNextPassword({ password: '', confirm: '' })
         return
       }
-      if (prepared.userId) {
-        const local = await db.users.get(prepared.userId)
-        if (local) {
-          setSelected(local)
-          setPin('')
-          setNotice('Contraseña correcta. Escribe el PIN de este dispositivo.')
-          setView('pin')
-          return
-        }
-      }
-      throw new Error('No se pudo abrir el perfil de este dispositivo.')
+      if (user.id) await db.users.update(user.id, { deviceReady: true })
+      await enterUser({ ...user, deviceReady: true })
     })
   }
 
-  async function handleActivate(event: FormEvent) {
+  async function handlePasswordChange(event: FormEvent) {
     event.preventDefault()
-    if (activate.pin !== activate.confirm) {
-      setError('La confirmación no coincide con el PIN.')
+    if (!pending?.id) return
+    if (nextPassword.password !== nextPassword.confirm) {
+      setError('La confirmación no coincide con la nueva contraseña.')
       return
     }
-    await run(() => activateDevice({
-      email: activate.email,
-      pin: activate.pin,
-      confirm: activate.confirm,
-      name: form.name,
-      username: form.username,
-      phone: form.phone,
-    }))
+    await run(() => completePasswordChange(pending.id!, nextPassword.password, nextPassword.confirm))
   }
 
   async function handleRecover(event: FormEvent) {
     event.preventDefault()
     await run(async () => {
-      await recoverCloudPassword(cloud.login)
+      await recoverCloudPassword(login.login)
       setNotice('Revisa tu correo. Te enviamos un enlace para restablecer la contraseña.')
     })
   }
@@ -179,104 +132,60 @@ export function LoginPage() {
             {!ready
               ? 'Revisando perfiles de este dispositivo…'
               : onboarding
-              ? 'Este dispositivo todavía no tiene una sesión local. Crea el administrador o entra con tu usuario o correo y contraseña.'
-              : 'Entra con tu perfil y PIN. El acceso funciona sin internet.'}
+              ? 'Este dispositivo todavía no tiene cuentas locales. Inicia sesión con una cuenta registrada o crea el administrador.'
+              : 'Entra con tu usuario o correo, contraseña y PIN. Después podrás usar el PIN rápido en este dispositivo.'}
           </p>
           {privateMode ? <p className="mt-2 text-xs text-orange-200">Estás en modo privado o incógnito. Los datos locales no se conservan al cerrar esta ventana.</p> : null}
 
           {view === 'welcome' && ready ? (
             <div className="mt-6 grid gap-3">
+              <button type="button" onClick={() => { setError(''); setNotice(''); setView('login') }} className="flex items-center justify-center gap-2 rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950">
+                <LogIn className="h-4 w-4" />
+                Iniciar Sesión
+              </button>
               {onboarding ? (
-                <>
-                  <button type="button" onClick={() => { setError(''); setNotice(''); setView('create') }} className="flex items-center justify-center gap-2 rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950">
-                    <ShieldPlus className="h-4 w-4" />
-                    Crear Cuenta (Administrador)
-                  </button>
-                  <button type="button" onClick={() => { setError(''); setNotice(''); setView('cloud') }} className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 py-3 text-sm font-semibold">
-                    <LogIn className="h-4 w-4" />
-                    Iniciar sesión
-                  </button>
-                </>
+                <button type="button" onClick={() => { setError(''); setNotice(''); setView('create') }} className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 py-3 text-sm font-semibold">
+                  <ShieldPlus className="h-4 w-4" />
+                  Crear Cuenta de Administrador
+                </button>
               ) : (
-                <>
-                  <button type="button" onClick={openProfiles} className="flex items-center justify-center gap-2 rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950">
-                    <UserRound className="h-4 w-4" />
-                    Iniciar Sesión
-                  </button>
-                  <button type="button" onClick={() => { setPin(''); setError(''); setView('quick') }} className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 py-3 text-sm font-semibold">
-                    <KeyRound className="h-4 w-4" />
-                    Acceso rápido por PIN
-                  </button>
-                  <button type="button" onClick={() => { setError(''); setNotice(''); setView('cloud') }} className="text-sm text-cyan-200">
-                    Iniciar sesión con usuario o correo
-                  </button>
-                </>
+                <button type="button" onClick={() => { setPin(''); setError(''); setView('quick') }} className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 py-3 text-sm font-semibold">
+                  <KeyRound className="h-4 w-4" />
+                  Acceso rápido por PIN
+                </button>
               )}
-            </div>
-          ) : null}
-
-          {view === 'profiles' ? (
-            <div className="mt-5 grid gap-3">
-              <div className="grid gap-2 sm:grid-cols-2">
-                {(users ?? []).map((user) => (
-                  <button
-                    key={user.id}
-                    type="button"
-                    onClick={() => { setSelected(user); setPin(''); setError(''); setView('pin') }}
-                    className="flex items-center gap-3 rounded-2xl bg-white/5 p-3 text-left hover:bg-white/10"
-                  >
-                    <UserAvatar user={user} className="h-12 w-12" />
-                    <span className="min-w-0">
-                      <span className="block truncate font-medium">{user.name}</span>
-                      <span className="block truncate text-xs text-slate-400">{roleLabel(user)}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
-              <button type="button" onClick={() => { setPin(''); setError(''); setView('quick') }} className="rounded-2xl bg-white/10 py-2.5 text-sm">Acceso rápido por PIN</button>
-              <button type="button" onClick={() => setView('welcome')} className="text-sm text-slate-400">Volver</button>
             </div>
           ) : null}
 
           {view === 'pin' || view === 'quick' ? (
             <div className="mt-5 grid gap-4">
-              {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
-              {selected ? (
-                <div className="flex items-center gap-3 rounded-2xl bg-white/5 p-3">
-                  <UserAvatar user={selected} className="h-12 w-12" />
-                  <div>
-                    <p className="font-medium">{selected.name}</p>
-                    <p className="text-xs text-slate-400">{roleLabel(selected)}</p>
-                  </div>
-                </div>
-              ) : null}
               <PinPad
                 value={pin}
                 onChange={setPin}
-                onSubmit={() => void (view === 'quick' ? submitQuickPin() : submitPin())}
-                onCancel={() => setView(view === 'quick' && !firstSetup ? 'welcome' : 'profiles')}
+                onSubmit={() => void submitQuickPin()}
+                onCancel={() => setView('welcome')}
                 disabled={busy}
                 submitLabel={busy ? 'Entrando…' : 'Entrar'}
-                expectedLength={view === 'pin' ? selected?.pinLength : undefined}
               />
               {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
-              <button type="button" onClick={() => setView(view === 'quick' && !firstSetup ? 'welcome' : 'profiles')} className="text-sm text-slate-400">Volver</button>
+              <button type="button" onClick={() => setView('welcome')} className="text-sm text-slate-400">Volver</button>
             </div>
           ) : null}
 
-          {view === 'cloud' ? (
-            <form onSubmit={(event) => void handleCloud(event)} className="mt-5 grid gap-3">
+          {view === 'login' ? (
+            <form onSubmit={(event) => void handleLogin(event)} className="mt-5 grid gap-3">
               <p className="text-sm text-slate-400">
                 {isSupabaseConfigured()
-                  ? 'Usa tu usuario o correo y la contraseña de la cuenta. El mismo acceso funciona en PC, celular y otro navegador.'
-                  : 'Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para entrar con usuario o correo.'}
+                  ? 'Escribe tu correo o usuario, tu contraseña y tu PIN de 4 o 6 dígitos.'
+                  : 'Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para entrar desde otro dispositivo. En este equipo también puedes usar la cuenta local.'}
               </p>
-              <input value={cloud.login} onChange={(event) => setCloud((current) => ({ ...current, login: event.target.value }))} className="field" placeholder="Usuario o correo" autoComplete="username" />
-              <input value={cloud.password} onChange={(event) => setCloud((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Contraseña" type="password" autoComplete="current-password" />
+              <input value={login.login} onChange={(event) => setLogin((current) => ({ ...current, login: event.target.value }))} className="field" placeholder="Correo electrónico o usuario" autoComplete="username" />
+              <input value={login.password} onChange={(event) => setLogin((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Contraseña" type="password" autoComplete="current-password" />
+              <input value={login.pin} onChange={(event) => setLogin((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder="PIN de 4 o 6 dígitos" inputMode="numeric" autoComplete="one-time-code" />
               {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
               {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
               <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
-                {busy ? 'Entrando…' : 'Iniciar sesión'}
+                {busy ? 'Entrando…' : 'Entrar / Siguiente'}
               </button>
               <button type="button" onClick={() => { setError(''); setNotice(''); setView('recover') }} className="text-sm text-cyan-200">Olvidé mi contraseña</button>
               <button type="button" onClick={() => setView('welcome')} className="text-sm text-slate-400">Volver</button>
@@ -286,27 +195,13 @@ export function LoginPage() {
           {view === 'recover' ? (
             <form onSubmit={(event) => void handleRecover(event)} className="mt-5 grid gap-3">
               <p className="text-sm text-slate-400">Escribe el usuario o correo de tu cuenta. Te enviaremos un enlace para restablecer la contraseña.</p>
-              <input value={cloud.login} onChange={(event) => setCloud((current) => ({ ...current, login: event.target.value }))} className="field" placeholder="Usuario o correo" autoComplete="username" />
+              <input value={login.login} onChange={(event) => setLogin((current) => ({ ...current, login: event.target.value }))} className="field" placeholder="Usuario o correo" autoComplete="username" />
               {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
               {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
               <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
                 {busy ? 'Enviando…' : 'Enviar enlace de recuperación'}
               </button>
-              <button type="button" onClick={() => setView('cloud')} className="text-sm text-slate-400">Volver</button>
-            </form>
-          ) : null}
-
-          {view === 'activate' ? (
-            <form onSubmit={(event) => void handleActivate(event)} className="mt-5 grid gap-3">
-              {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
-              {!form.name ? <input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="field" placeholder="Nombre completo" autoComplete="name" /> : <p className="text-sm text-slate-300">{form.name}</p>}
-              <input value={activate.pin} onChange={(event) => setActivate((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder="PIN de 4 o 6 dígitos" inputMode="numeric" autoComplete="new-password" />
-              <input value={activate.confirm} onChange={(event) => setActivate((current) => ({ ...current, confirm: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder="Confirmar PIN" inputMode="numeric" autoComplete="new-password" />
-              {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
-              <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
-                {busy ? 'Activando…' : 'Activar PIN y entrar'}
-              </button>
-              <button type="button" onClick={() => setView('cloud')} className="text-sm text-slate-400">Volver</button>
+              <button type="button" onClick={() => setView('login')} className="text-sm text-slate-400">Volver</button>
             </form>
           ) : null}
 
@@ -325,13 +220,30 @@ export function LoginPage() {
               <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
                 {busy ? 'Creando cuenta…' : 'Crear cuenta y entrar'}
               </button>
-              <button type="button" onClick={() => setView(onboarding ? 'welcome' : 'cloud')} className="text-sm text-slate-400">Volver</button>
+              <button type="button" onClick={() => setView('welcome')} className="text-sm text-slate-400">Volver</button>
             </form>
           ) : null}
 
           {view === 'welcome' && error ? <p role="alert" className="mt-3 text-sm text-orange-300">{error}</p> : null}
         </div>
       </div>
+
+      {pending ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4">
+          <form onSubmit={(event) => void handlePasswordChange(event)} className="panel-solid w-full max-w-md rounded-3xl p-5">
+            <h2 className="text-xl font-semibold">Actualiza tu contraseña temporal</h2>
+            <p className="mt-2 text-sm text-slate-400">Crea tu nueva contraseña personal y confírmala antes de entrar a operar.</p>
+            <div className="mt-4 grid gap-3">
+              <input value={nextPassword.password} onChange={(event) => setNextPassword((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Nueva contraseña personal" type="password" autoComplete="new-password" />
+              <input value={nextPassword.confirm} onChange={(event) => setNextPassword((current) => ({ ...current, confirm: event.target.value }))} className="field" placeholder="Confirmar nueva contraseña" type="password" autoComplete="new-password" />
+              {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
+              <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
+                {busy ? 'Guardando…' : 'Guardar y entrar'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
     </div>
   )
 }

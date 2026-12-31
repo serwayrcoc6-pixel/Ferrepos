@@ -2,7 +2,7 @@
 -- Se puede ejecutar más de una vez: crea lo que falte y agrega columnas nuevas.
 -- La app funciona sin Supabase. La sincronización solo acepta una sesión autenticada
 -- cuyo UUID esté en public.sync_members.
--- Los PIN de los usuarios no se guardan en estas tablas.
+-- Los PIN y las contraseñas en texto no se guardan. En users solo viajan hashes del PIN para el acceso multi-dispositivo.
 
 create extension if not exists "pgcrypto";
 
@@ -231,6 +231,10 @@ alter table public.users add column if not exists role_id bigint;
 alter table public.users add column if not exists role_name text;
 alter table public.users add column if not exists primary_admin boolean not null default false;
 alter table public.users add column if not exists extra_role_ids jsonb not null default '[]'::jsonb;
+alter table public.users add column if not exists pin_salt text;
+alter table public.users add column if not exists pin_hash text;
+alter table public.users add column if not exists pin_length integer;
+alter table public.users add column if not exists debe_cambiar_password boolean not null default false;
 
 create table if not exists public.roles (
   id uuid primary key default gen_random_uuid(),
@@ -735,6 +739,15 @@ begin
   end if;
   if not exists (select 1 from public.sync_members) then
     insert into public.sync_members (user_id) values (auth.uid());
+    return;
+  end if;
+  if exists (
+    select 1 from public.users
+    where email is not null
+      and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  ) then
+    insert into public.sync_members (user_id) values (auth.uid())
+    on conflict do nothing;
     return;
   end if;
   raise exception 'Esta cuenta no está autorizada para sincronizar el negocio.';

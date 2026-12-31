@@ -795,6 +795,10 @@ export interface AppUser {
   pinHash: string
   pinLength?: 4 | 6
   needsLocalPin?: boolean
+  passwordSalt?: string
+  passwordHash?: string
+  debeCambiarPassword?: boolean
+  deviceReady?: boolean
   role: UserRole
   roleId?: number
   roleName?: string

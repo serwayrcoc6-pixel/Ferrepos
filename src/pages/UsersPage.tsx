@@ -4,6 +4,7 @@ import { db, getSettings } from '../db/database'
 import { ExcelButton } from '../components/ExcelButton'
 import { downloadExcel } from '../lib/excel'
 import { deleteRole, deleteUser, resetUserPin, saveRole, saveUser } from '../db/admin'
+import { generateTempPassword } from '../lib/cloudAuth'
 import { useShowMore } from '../components/ShowMore'
 import { PermissionTree } from '../components/PermissionTree'
 import { Switch } from '../components/Switch'
@@ -20,6 +21,7 @@ const EMPTY = {
   name: '',
   username: '',
   pin: '',
+  password: '',
   phone: '',
   email: '',
   address: '',
@@ -84,6 +86,7 @@ export function UsersPage() {
       name: user.name,
       username: user.username,
       pin: '',
+      password: '',
       phone: user.phone ?? '',
       email: user.email ?? '',
       address: user.address ?? '',
@@ -109,6 +112,7 @@ export function UsersPage() {
         name: form.name,
         username: form.username,
         pin: form.pin,
+        password: form.password,
         phone: form.phone,
         email: form.email,
         address: form.address,
@@ -119,8 +123,10 @@ export function UsersPage() {
         permissions: form.permissions,
         active: form.active,
       })
+      const createdPassword = form.password
+      const createdEmail = form.email
       startCreate()
-      setNotice(editing ? 'Usuario actualizado.' : 'Empleado creado.')
+      setNotice(editing ? 'Usuario actualizado.' : `Empleado creado. Contraseña temporal: ${createdPassword}. Cópiala o envíala a ${createdEmail}.`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar el usuario.')
     }
@@ -215,10 +221,27 @@ export function UsersPage() {
           <h3 className="text-lg font-semibold">{editing ? 'Editar usuario' : 'Nuevo empleado'}</h3>
           {primaryLocked ? <p className="mt-2 text-sm text-orange-300">El administrador principal no se edita ni se borra desde aquí. Cambia su nombre y PIN en Mi cuenta.</p> : adminLocked ? <p className="mt-2 text-sm text-orange-300">Solo un administrador puede editar esta cuenta.</p> : noAccess ? <p className="mt-2 text-sm text-slate-400">{editing ? 'Solo lectura: tu usuario no puede editar usuarios.' : 'Elige un usuario para ver sus datos.'}</p> : null}
           <div className="mt-4 grid gap-3">
-            <input disabled={locked} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="field" placeholder="Nombre" />
-            <input disabled={locked || Boolean(editing)} readOnly={Boolean(editing)} value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} className="field" placeholder="Usuario" />
+            <input disabled={locked} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="field" placeholder="Nombre completo" />
+            <input disabled={locked} type="email" value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} className="field" placeholder="Correo electrónico" />
+            <input disabled={locked || Boolean(editing)} readOnly={Boolean(editing)} value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} className="field" placeholder="Nombre de usuario" />
             {editing ? <p className="text-xs text-slate-500">El nombre de usuario queda fijo después de crear la cuenta.</p> : null}
-            <input disabled={locked} value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder={editing ? 'Nuevo PIN de 4 o 6 dígitos (opcional)' : 'PIN de 4 o 6 dígitos'} inputMode="numeric" />
+            {!editing ? (
+              <div className="grid gap-2 rounded-2xl bg-white/5 p-3">
+                <p className="text-sm font-medium">Contraseña temporal generada</p>
+                <input disabled={locked} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Contraseña temporal" />
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" disabled={locked} onClick={() => setForm((current) => ({ ...current, password: generateTempPassword() }))} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">Generar contraseña</button>
+                  <button type="button" disabled={locked || !form.password} onClick={() => void navigator.clipboard.writeText(form.password).then(() => setNotice('Contraseña copiada.'))} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">Copiar</button>
+                  <a
+                    href={form.email && form.password ? `mailto:${encodeURIComponent(form.email)}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña temporal: ${form.password}\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`)}` : undefined}
+                    className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${form.email && form.password ? '' : 'pointer-events-none opacity-40'}`}
+                  >
+                    Enviar por correo
+                  </a>
+                </div>
+              </div>
+            ) : null}
+            <input disabled={locked} value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder={editing ? 'Nuevo PIN de 4 o 6 dígitos (opcional)' : 'PIN de acceso rápido (4 o 6 dígitos)'} inputMode="numeric" />
             <div className="grid gap-3 rounded-2xl bg-white/5 p-3">
               <p className="text-sm font-medium">Contacto</p>
               <div className="grid gap-3 sm:grid-cols-2">

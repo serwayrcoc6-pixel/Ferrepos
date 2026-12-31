@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/database'
 import { syncPending } from '../db/sync'
-import { activateDeviceAccess, createInitialAdmin, loginWithPin, loginWithQuickPin, loginWithUserId, prepareCloudAccess, unlockWithPin } from '../db/admin'
+import { activateDeviceAccess, completePasswordChange, createInitialAdmin, loginWithPasswordAndPin, loginWithPin, loginWithQuickPin, loginWithUserId, prepareCloudAccess, unlockWithPin } from '../db/admin'
 import { endSession, restoreSession, setActor, startSession } from '../lib/access'
 import { can, effectivePermissions, isAdmin, PERMISSIONS_VERSION, RESET_PERMISSION } from '../lib/auth'
 import { EMPLOYEE_PERMISSIONS, type AppUser, type Permission, type StaffRole } from '../types'
@@ -23,6 +23,9 @@ interface SessionValue {
   loginQuickPin: (pin: string) => Promise<void>
   createAdmin: (input: { name: string; username: string; phone: string; email: string; pin: string; password: string; confirmPassword: string }) => Promise<void>
   loginCloud: (email: string) => Promise<{ email: string; userId?: number; needsPinSetup: boolean }>
+  loginPasswordPin: (input: { login: string; password: string; pin: string }) => Promise<AppUser>
+  completePasswordChange: (userId: number, password: string, confirm: string) => Promise<void>
+  enterUser: (user: AppUser) => Promise<void>
   activateDevice: (input: { email: string; pin: string; confirm: string; name?: string; username?: string; phone?: string }) => Promise<void>
   logout: () => void
   locked: boolean
@@ -136,6 +139,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loginCloud: async (email) => {
         const prepared = await prepareCloudAccess(email)
         return { email: prepared.email, userId: prepared.user?.id, needsPinSetup: prepared.needsPinSetup }
+      },
+      loginPasswordPin: async (input) => loginWithPasswordAndPin(input),
+      completePasswordChange: async (userId, password, confirm) => {
+        await enter(await completePasswordChange(userId, password, confirm))
+        void syncPending().catch(() => undefined)
+      },
+      enterUser: async (next) => {
+        await enter(next)
       },
       activateDevice: async (input) => {
         await enter(await activateDeviceAccess(input))
