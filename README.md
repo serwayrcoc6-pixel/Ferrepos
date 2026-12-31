@@ -108,7 +108,7 @@ npm run electron:build
 
 La app de escritorio abre maximizada, guarda los datos en IndexedDB del equipo y, cuando el Punto de Venta pide imprimir, envía el ticket a la impresora térmica sin el cuadro de diálogo. Al abrir, y cada 15 minutos, `electron-updater` revisa los Releases de GitHub `serwayrcoc6-pixel/Ferrepos`. Si hay una versión nueva muestra el aviso “Nueva versión disponible” con el botón “Descargar e instalar actualización”. La actualización reemplaza el programa y conserva los datos locales.
 
-Un push a `main` que cambie la versión de `package.json` o `src/version.json` ejecuta `.github/workflows/release.yml`: compila el instalador con `npm run electron:build` y publica el `.exe` y `latest.yml` en un Release. En el repositorio hay que definir los secretos `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`.
+Un push a `main` que cambie la versión de `package.json` o `src/version.json` ejecuta `.github/workflows/release.yml`: compila el instalador con `npm run electron:build` y publica el `.exe`, el `.blockmap` y `latest.yml` en un Release. En el repositorio hay que definir los secretos `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY`.
 
 ## Modo sin internet
 

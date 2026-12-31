@@ -38,6 +38,8 @@ jobs:
     needs: detect
     if: needs.detect.outputs.changed == 'true'
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -54,22 +56,35 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $ErrorActionPreference = "Stop"
           $version = "${{ needs.detect.outputs.version }}"
           $tag = "v$version"
           $notes = "Instalador de Windows de FerrePOS $version."
+          $exe = Join-Path "release" "FerrePOS-Setup-$version.exe"
+          $blockmap = "$exe.blockmap"
+          $latest = Join-Path "release" "latest.yml"
+          foreach ($file in @($exe, $blockmap, $latest)) {
+            if (-not (Test-Path -LiteralPath $file)) {
+              throw "No se encontró el archivo $file"
+            }
+          }
           $files = @(
-            (Get-Item "release\FerrePOS-Setup-*.exe").FullName,
-            (Get-Item "release\FerrePOS-Setup-*.exe.blockmap").FullName,
-            (Resolve-Path "release\latest.yml").Path
+            (Resolve-Path -LiteralPath $exe).Path,
+            (Resolve-Path -LiteralPath $blockmap).Path,
+            (Resolve-Path -LiteralPath $latest).Path
           )
-          $existing = gh release view $tag --json tagName --jq .tagName 2>$null
-          if ($LASTEXITCODE -eq 0 -and $existing) {
+          gh release view $tag --json tagName 1>$null 2>$null
+          if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
           } else {
             gh release create $tag @files --title "FerrePOS $version" --notes $notes --latest
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "No se pudo publicar el Release $tag"
           }
