@@ -1,0 +1,361 @@
+import { useLiveQuery } from 'dexie-react-hooks'
+import { useState } from 'react'
+import { db, getSettings } from '../db/database'
+import { ExcelButton } from '../components/ExcelButton'
+import { downloadExcel } from '../lib/excel'
+import { deleteRole, deleteUser, resetUserPin, saveRole, saveUser } from '../db/admin'
+import { useShowMore } from '../components/ShowMore'
+import { PermissionTree } from '../components/PermissionTree'
+import { Switch } from '../components/Switch'
+import { useSession } from '../context/SessionContext'
+import { adminPermissions, can, effectivePermissions, RESET_PERMISSION } from '../lib/auth'
+import {
+  EMPLOYEE_PERMISSIONS,
+  type AppUser,
+  type Permission,
+  type UserRole,
+} from '../types'
+
+const EMPTY = {
+  name: '',
+  username: '',
+  pin: '',
+  phone: '',
+  email: '',
+  address: '',
+  emailNotifications: false,
+  extraRoleIds: [] as number[],
+  role: 'employee' as UserRole,
+  roleId: '',
+  permissions: [...EMPLOYEE_PERMISSIONS],
+  active: true,
+}
+
+export function UsersPage() {
+  const session = useSession()
+  const users = useLiveQuery(async () => {
+    const list = await db.users.toArray()
+    return list.sort((a, b) => a.name.localeCompare(b.name, 'es'))
+  }, [], [])
+  const roles = useLiveQuery(() => db.roles.orderBy('name').toArray(), [], [])
+  const [editing, setEditing] = useState<AppUser | null>(null)
+  const [form, setForm] = useState(EMPTY)
+  const [roleName, setRoleName] = useState('')
+  const [rolePermissions, setRolePermissions] = useState<Permission[]>([...EMPLOYEE_PERMISSIONS])
+  const [editingRoleId, setEditingRoleId] = useState<number | null>(null)
+  const [resetPin, setResetPin] = useState('')
+  const [shownPin, setShownPin] = useState('')
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [customize, setCustomize] = useState(true)
+  const [roleOpen, setRoleOpen] = useState(false)
+
+  const primaryId = (users ?? []).find((user) => user.primaryAdmin)?.id
+    ?? (users ?? []).filter((user) => user.role === 'admin').sort((a, b) => (a.id ?? 0) - (b.id ?? 0))[0]?.id
+  const isPrimary = primaryId != null && session.user?.id === primaryId
+  const primaryLocked = Boolean(editing && editing.id === primaryId)
+  const adminLocked = Boolean(editing && editing.role === 'admin' && !session.admin)
+  const noAccess = !session.can(editing ? 'adminEdit' : 'adminCreate')
+  const locked = primaryLocked || adminLocked || noAccess
+
+  async function exportExcel() {
+    const settings = await getSettings()
+    await downloadExcel([{
+      name: 'Usuarios',
+      title: 'Usuarios',
+      columns: [{ label: 'Nombre' }, { label: 'Usuario' }, { label: 'Rol' }, { label: 'Estado' }, { label: 'Teléfono', kind: 'code' }, { label: 'Correo' }, { label: 'Permisos activos', kind: 'number' }],
+      rows: (users ?? []).map((user) => [user.name, user.username, user.role === 'admin' ? 'Administrador' : user.roleName || 'Empleado', user.active ? 'Activo' : 'Inactivo', user.phone ?? '', user.email ?? '', user.role === 'admin' ? adminPermissions(user.id === primaryId || can(user, RESET_PERMISSION)).length : effectivePermissions(user).length]),
+    }], settings, 'usuarios.xlsx')
+  }
+
+  function startCreate() {
+    setEditing(null)
+    setForm(EMPTY)
+    setCustomize(true)
+    setResetPin('')
+    setShownPin('')
+    setError('')
+  }
+
+  function startEdit(user: AppUser) {
+    setEditing(user)
+    setCustomize(true)
+    setForm({
+      name: user.name,
+      username: user.username,
+      pin: '',
+      phone: user.phone ?? '',
+      email: user.email ?? '',
+      address: user.address ?? '',
+      emailNotifications: Boolean(user.emailNotifications),
+      extraRoleIds: [...(user.extraRoleIds ?? [])],
+      role: user.role,
+      roleId: user.roleId ? String(user.roleId) : '',
+      permissions: user.role === 'admin' ? adminPermissions(user.id === primaryId || (user.permissions ?? []).includes(RESET_PERMISSION)) : [...effectivePermissions(user)],
+      active: user.active,
+    })
+    setResetPin('')
+    setShownPin('')
+    setError('')
+    setNotice('')
+  }
+
+  async function handleSave() {
+    setError('')
+    setNotice('')
+    try {
+      await saveUser({
+        id: editing?.id,
+        name: form.name,
+        username: form.username,
+        pin: form.pin,
+        phone: form.phone,
+        email: form.email,
+        address: form.address,
+        emailNotifications: form.emailNotifications,
+        extraRoleIds: form.extraRoleIds,
+        role: form.role,
+        roleId: form.roleId ? Number(form.roleId) : undefined,
+        permissions: form.permissions,
+        active: form.active,
+      })
+      startCreate()
+      setNotice(editing ? 'Usuario actualizado.' : 'Empleado creado.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar el usuario.')
+    }
+  }
+
+  async function handleReset() {
+    if (!editing?.id) return
+    setError('')
+    try {
+      await resetUserPin(editing.id, resetPin)
+      setShownPin(resetPin)
+      setResetPin('')
+      setNotice('PIN restablecido. Anótalo ahora: después ya no se puede ver.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo restablecer el PIN.')
+    }
+  }
+
+  async function handleDelete() {
+    if (!editing?.id) return
+    if (!window.confirm(`¿Borrar a ${editing.name}?`)) return
+    setError('')
+    try {
+      await deleteUser(editing.id)
+      startCreate()
+      setNotice('Usuario borrado.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo borrar el usuario.')
+    }
+  }
+
+  async function handleRole() {
+    setError('')
+    try {
+      await saveRole({ id: editingRoleId ?? undefined, name: roleName, permissions: rolePermissions })
+      setRoleName('')
+      setEditingRoleId(null)
+      setRolePermissions([...EMPLOYEE_PERMISSIONS])
+      setRoleOpen(false)
+      setNotice('Subrol guardado.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar el subrol.')
+    }
+  }
+
+  const usersPage = useShowMore(users ?? [], 8)
+  const rolesPage = useShowMore(roles ?? [], 8)
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p className="text-xs uppercase tracking-[0.24em] text-cyan-300">Administración</p>
+        <h2 className="mt-1 text-3xl font-semibold">Usuarios y permisos</h2>
+        <p className="mt-1 text-sm text-slate-400">
+          Crea empleados y subroles. El administrador principal no se puede editar ni borrar desde otra cuenta.
+        </p>
+      </div>
+      {session.can('adminExport') ? <ExcelButton onExport={exportExcel} disabled={(users ?? []).length === 0} /> : null}
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
+        <section className="glass rounded-3xl p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-lg font-semibold">Equipo</h3>
+            {session.can('adminCreate') ? <button type="button" onClick={startCreate} className="rounded-full bg-white/10 px-3 py-1 text-xs">Nuevo</button> : null}
+          </div>
+          <ul className="space-y-2">
+            {usersPage.page.map((user) => (
+              <li key={user.id}>
+                <button type="button" onClick={() => startEdit(user)} className="flex w-full items-center justify-between rounded-2xl bg-white/5 px-3 py-3 text-left">
+                  <div>
+                    <p className="font-medium">{user.name}</p>
+                    <p className="text-xs text-slate-400">
+                      {user.username} · {user.id === primaryId ? 'Administrador principal' : user.role === 'admin' ? 'Administrador' : user.roleName || 'Empleado'}
+                    </p>
+                    {user.email || user.phone ? <p className="mt-0.5 break-all text-xs text-slate-400">{[user.email, user.phone].filter(Boolean).join(' · ')}</p> : null}
+                    {user.address ? <p className="text-xs text-slate-500">{user.address}</p> : null}
+                    {user.emailNotifications ? <p className="text-[11px] text-cyan-200">Notificaciones por correo activas</p> : null}
+                  </div>
+                  <span className={`rounded-full px-2 py-1 text-xs ${user.active ? 'bg-cyan-400/15 text-cyan-200' : 'bg-orange-500/15 text-orange-200'}`}>
+                    {user.active ? 'Activo' : 'Inactivo'}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {usersPage.more}
+        </section>
+
+        <section className="glass rounded-3xl p-5">
+          <h3 className="text-lg font-semibold">{editing ? 'Editar usuario' : 'Nuevo empleado'}</h3>
+          {primaryLocked ? <p className="mt-2 text-sm text-orange-300">El administrador principal no se edita ni se borra desde aquí. Cambia su nombre y PIN en Mi cuenta.</p> : adminLocked ? <p className="mt-2 text-sm text-orange-300">Solo un administrador puede editar esta cuenta.</p> : noAccess ? <p className="mt-2 text-sm text-slate-400">{editing ? 'Solo lectura: tu usuario no puede editar usuarios.' : 'Elige un usuario para ver sus datos.'}</p> : null}
+          <div className="mt-4 grid gap-3">
+            <input disabled={locked} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="field" placeholder="Nombre" />
+            <input disabled={locked} value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} className="field" placeholder="Usuario" />
+            <input disabled={locked} value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value }))} className="field" placeholder={editing ? 'Nuevo PIN (opcional)' : 'PIN de al menos 4 dígitos'} inputMode="numeric" />
+            <div className="grid gap-3 rounded-2xl bg-white/5 p-3">
+              <p className="text-sm font-medium">Contacto</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="text-xs text-slate-400">Teléfono
+                  <input disabled={locked} type="tel" value={form.phone} onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))} className="field mt-1" placeholder="55 1234 5678" />
+                </label>
+                <label className="text-xs text-slate-400">Correo electrónico
+                  <input disabled={locked} type="email" value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} className="field mt-1" placeholder="nombre@correo.com" />
+                </label>
+              </div>
+              <label className="text-xs text-slate-400">Dirección
+                <input disabled={locked} value={form.address} onChange={(event) => setForm((current) => ({ ...current, address: event.target.value }))} className="field mt-1" placeholder="Calle, número y ciudad" />
+              </label>
+              <label className="flex items-center gap-2 text-sm text-slate-300">
+                <input disabled={locked} type="checkbox" checked={form.emailNotifications} onChange={(event) => setForm((current) => ({ ...current, emailNotifications: event.target.checked }))} />
+                Recibir notificaciones por correo
+              </label>
+            </div>
+            <div className="flex rounded-full bg-white/5 p-1 text-sm">
+              {(['employee', 'admin'] as UserRole[]).filter((role) => role === 'employee' || session.admin || form.role === 'admin').map((role) => (
+                <button
+                  key={role}
+                  type="button"
+                  disabled={locked}
+                  onClick={() => setForm((current) => ({ ...current, role, permissions: role === 'admin' ? (current.role === 'admin' ? current.permissions : adminPermissions()) : current.role === 'admin' ? [...EMPLOYEE_PERMISSIONS] : current.permissions }))}
+                  className={`flex-1 rounded-full px-3 py-2 ${form.role === role ? 'bg-cyan-400 text-slate-950' : ''}`}
+                >
+                  {role === 'admin' ? 'Administrador' : 'Empleado'}
+                </button>
+              ))}
+            </div>
+            {form.role === 'employee' ? (
+              <select
+                disabled={locked}
+                value={form.roleId}
+                onChange={(event) => {
+                  const role = (roles ?? []).find((item) => String(item.id) === event.target.value)
+                  setForm((current) => ({ ...current, roleId: event.target.value, permissions: role ? [...effectivePermissions(role)] : current.permissions }))
+                }}
+                className="field"
+              >
+                <option value="">Permisos personalizados</option>
+                {(roles ?? []).map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+              </select>
+            ) : null}
+            {form.role === 'employee' && session.admin && (roles ?? []).some((role) => String(role.id) !== form.roleId) ? (
+              <fieldset className="rounded-2xl bg-white/5 p-3">
+                <legend className="sr-only">Roles adicionales</legend>
+                <p className="text-sm font-medium" aria-hidden="true">Roles adicionales</p>
+                <p className="mb-2 text-xs text-slate-400">El empleado podrá cambiar entre estos roles desde Mi cuenta.</p>
+                <div className="flex flex-wrap gap-2">
+                  {(roles ?? []).filter((role) => role.id != null && String(role.id) !== form.roleId).map((role) => (
+                    <label key={role.id} className="flex items-center gap-2 rounded-xl bg-white/5 px-3 py-1.5 text-sm">
+                      <input type="checkbox" disabled={locked} checked={form.extraRoleIds.includes(role.id!)} onChange={(event) => setForm((current) => ({ ...current, extraRoleIds: event.target.checked ? [...current.extraRoleIds, role.id!] : current.extraRoleIds.filter((id) => id !== role.id) }))} />
+                      {role.name}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
+            <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input disabled={locked} type="checkbox" checked={form.active} onChange={(event) => setForm((current) => ({ ...current, active: event.target.checked }))} />
+              Usuario activo
+            </label>
+            <div className="grid gap-2">
+              <Switch
+                label="Personalizar subpermisos de este usuario"
+                help={form.role === 'admin'
+                  ? 'El administrador tiene acceso a todas las secciones. Vaciar o reiniciar el sistema se concede aparte.'
+                  : `${form.permissions.length} permisos activos${form.roleId ? ' según el subrol elegido' : ''}. Actívalo para ver y ajustar cada subpermiso.`}
+                checked={customize}
+                onChange={setCustomize}
+              />
+              {customize ? (
+                <>
+                  {form.role === 'employee' && form.roleId && !locked ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-cyan-400/10 px-3 py-2 text-xs text-cyan-200">
+                      <span>Estos permisos vienen del subrol.</span>
+                      <button type="button" onClick={() => setForm((current) => ({ ...current, roleId: '' }))} className="rounded-lg bg-cyan-400 px-2.5 py-1 font-semibold text-slate-950">Usar permisos propios</button>
+                    </div>
+                  ) : null}
+                  <PermissionTree
+                    label="Permisos del usuario"
+                    value={form.permissions}
+                    disabled={locked || form.role === 'admin' || Boolean(form.roleId)}
+                    resetEditable={isPrimary && !locked && !(form.role === 'employee' && form.roleId)}
+                    onChange={(permissions) => setForm((current) => ({ ...current, permissions }))}
+                  />
+                </>
+              ) : null}
+            </div>
+            {editing && !editing.primaryAdmin && editing.id !== primaryId && session.admin ? (
+              <div className="rounded-2xl bg-white/5 p-3">
+                <p className="text-sm font-medium">Restablecer PIN</p>
+                <p className="mt-1 text-xs text-slate-400">El PIN guardado no se puede leer porque queda protegido. Si el empleado lo olvidó, asigna uno nuevo; el PIN nuevo se muestra una sola vez.</p>
+                <div className="mt-2 flex gap-2">
+                  <input value={resetPin} onChange={(event) => setResetPin(event.target.value)} className="field" placeholder="PIN nuevo" inputMode="numeric" />
+                  <button type="button" onClick={() => void handleReset()} className="shrink-0 rounded-2xl bg-white/10 px-3 text-sm">Restablecer</button>
+                </div>
+                {shownPin ? <p className="mt-2 text-sm text-cyan-200">PIN nuevo: {shownPin}</p> : null}
+              </div>
+            ) : null}
+            {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
+            {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
+            {noAccess ? null : <button type="button" disabled={locked} onClick={() => void handleSave()} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">
+              Guardar usuario
+            </button>}
+            {editing && !primaryLocked && !adminLocked && session.can('adminDelete') && editing.id !== primaryId ? (
+              <button type="button" onClick={() => void handleDelete()} className="rounded-2xl bg-white/10 py-3 text-sm text-orange-200">Borrar usuario</button>
+            ) : null}
+          </div>
+        </section>
+      </div>
+
+      {session.admin ? (
+        <section className="glass rounded-3xl p-5">
+          <h3 className="text-lg font-semibold">Subroles</h3>
+          <p className="mt-1 text-sm text-slate-400">Un subrol agrupa permisos. Ejemplo: Cajero puede vender y abrir caja, pero no ver ganancias.</p>
+          <div className="mt-4 grid gap-3">
+            <input value={roleName} onChange={(event) => setRoleName(event.target.value)} className="field" placeholder="Nombre del subrol, por ejemplo Cajero" />
+            <Switch label="Personalizar subpermisos de este subrol" help={`${rolePermissions.length} permisos activos.`} checked={roleOpen} onChange={setRoleOpen} />
+            {roleOpen ? <PermissionTree label="Permisos del subrol" value={rolePermissions} onChange={setRolePermissions} resetEditable={isPrimary} /> : null}
+            <button type="button" onClick={() => void handleRole()} className="rounded-2xl bg-white/10 py-3 text-sm">{editingRoleId ? 'Guardar subrol' : 'Crear subrol'}</button>
+          </div>
+          <ul className="mt-4 space-y-2">
+            {rolesPage.page.map((role) => (
+              <li key={role.id} className="flex items-center justify-between rounded-2xl bg-white/5 px-3 py-2 text-sm">
+                <span>{role.name} · {effectivePermissions(role).length} permisos</span>
+                <span className="flex gap-2">
+                  <button type="button" className="text-cyan-200" onClick={() => { setEditingRoleId(role.id ?? null); setRoleName(role.name); setRolePermissions([...effectivePermissions(role)]); setRoleOpen(true) }}>Editar</button>
+                  <button type="button" className="text-orange-200" onClick={() => role.id && void deleteRole(role.id).catch((err: unknown) => setError(err instanceof Error ? err.message : 'No se pudo borrar.'))}>Borrar</button>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {rolesPage.more}
+        </section>
+      ) : null}
+    </div>
+  )
+}
