@@ -793,6 +793,7 @@ export interface AppUser {
   username: string
   pinSalt: string
   pinHash: string
+  pinLength?: 4 | 6
   role: UserRole
   roleId?: number
   roleName?: string

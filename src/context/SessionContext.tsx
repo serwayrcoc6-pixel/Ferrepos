@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/database'
-import { createInitialAdmin, loginWithPin, loginWithQuickPin, loginWithUserId, unlockWithPin } from '../db/admin'
+import { createInitialAdmin, loginWithCloudEmail, loginWithPin, loginWithQuickPin, loginWithUserId, unlockWithPin } from '../db/admin'
 import { endSession, restoreSession, setActor, startSession } from '../lib/access'
 import { can, effectivePermissions, isAdmin, PERMISSIONS_VERSION, RESET_PERMISSION } from '../lib/auth'
 import { EMPLOYEE_PERMISSIONS, type AppUser, type Permission, type StaffRole } from '../types'
@@ -21,6 +21,7 @@ interface SessionValue {
   loginUser: (userId: number, pin: string) => Promise<void>
   loginQuickPin: (pin: string) => Promise<void>
   createAdmin: (input: { name: string; username: string; phone: string; email: string; pin: string }) => Promise<void>
+  loginCloud: (email: string) => Promise<void>
   logout: () => void
   locked: boolean
   lock: () => void
@@ -128,6 +129,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       createAdmin: async (input) => {
         await enter(await createInitialAdmin(input))
+      },
+      loginCloud: async (email) => {
+        await enter(await loginWithCloudEmail(email))
       },
       logout: () => {
         sessionStorage.removeItem(ROLE_KEY)

@@ -1,7 +1,8 @@
 import { productLabel } from '../lib/sizes'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Calculator, LayoutPanelLeft, Gift, History, Minus, PackageCheck, PauseCircle, Plus, ScanBarcode, Search, ShoppingBag, Store, Trash2, Truck, Zap } from 'lucide-react'
+import { Calculator, Camera, LayoutPanelLeft, Gift, History, Minus, PackageCheck, PauseCircle, Plus, Search, ShoppingBag, Store, Trash2, Truck, Zap } from 'lucide-react'
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { BarcodeScanner } from '../components/BarcodeScanner'
 import { PosDialog, QuickCalculator, QuickCustomerDialog } from '../components/PosTools'
 import { BestSellers, CategoryBar, PromoBadge } from '../components/PosCatalogBars'
 import { FreightCalculator, useFreight } from '../components/FreightCalculator'
@@ -21,6 +22,7 @@ import { useSession } from '../context/SessionContext'
 import { setPosActivity } from '../db/autoBackup'
 import { db, getOpenShift, getSettings } from '../db/database'
 import { COMMAND_EVENT, COMMANDS, describeStep, macroSettings, shortcutFor, takeQueuedCommand } from '../lib/macros'
+import { isCoarsePointer, useHidScanner } from '../lib/hidScanner'
 import { lineBaseQty, packAvailable } from '../db/catalog'
 import { checkout, comboLineId, comboStatus, holdCart, removeHeldCart, savePosStyle, saveTicketWidth, searchPosProducts } from '../db/operations'
 import { formatDateTime } from '../lib/dates'
@@ -100,6 +102,7 @@ export function PosPage() {
   const [drawerNotice, setDrawerNotice] = useState('')
   const [cartOpen, setCartOpen] = useState(false)
   const [previousOpen, setPreviousOpen] = useState(false)
+  const [scannerOpen, setScannerOpen] = useState(false)
   const [warehouseName, setWarehouseName] = useState('Principal')
   const [chosenDelivery, setDeliveryMode] = useState<DeliveryMode>('pickup')
   const [deliveryAt, setDeliveryAt] = useState('')
@@ -251,8 +254,20 @@ export function PosPage() {
     : customerMoraDays > 0 && !creditOverridePin ? `Este cliente tiene una cuota vencida en mora (${customerMoraDays} ${customerMoraDays === 1 ? 'día' : 'días'}). Registra un abono o desbloquea con autorización.`
     : creditTermsProblem(rules, creditTerms) || downError || limitError
 
-  useEffect(() => {
+  const blurSearch = () => {
+    searchRef.current?.blur()
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  }
+  const keepSearchReady = () => {
+    if (isCoarsePointer()) {
+      blurSearch()
+      return
+    }
     searchRef.current?.focus()
+  }
+
+  useEffect(() => {
+    if (!isCoarsePointer()) searchRef.current?.focus()
   }, [])
 
   useEffect(() => {
@@ -374,6 +389,7 @@ export function PosPage() {
     setCart((current) => (existing ? current.map((item) => (item.productId === lineId ? line : item)) : [...current, line]))
     setActiveLine(`${lineId}-unit`)
     setQuery('')
+    keepSearchReady()
   }
 
   function addProduct(product: Product, saleUnit: SaleUnit = 'unit', count = 1) {
@@ -428,7 +444,7 @@ export function PosPage() {
     })
     setQuery('')
     setPick(0)
-    searchRef.current?.focus()
+    keepSearchReady()
   }
 
   function handleSearchSubmit(event: FormEvent) {
@@ -752,7 +768,20 @@ export function PosPage() {
 
   const warn = (text: string) => setCommandNotice({ ok: false, text })
   const inform = (text: string) => setCommandNotice({ ok: true, text })
-  const focusSearch = () => window.setTimeout(() => { searchRef.current?.focus(); searchRef.current?.select() }, 0)
+  const focusSearch = () => window.setTimeout(() => {
+    if (isCoarsePointer()) {
+      blurSearch()
+      return
+    }
+    searchRef.current?.focus()
+    searchRef.current?.select()
+  }, 0)
+
+  useHidScanner((code) => {
+    const exact = (products ?? []).find((product) => product.barcode.toLowerCase() === code.trim().toLowerCase())
+    if (exact) addProduct(exact)
+    else setError(`No se encontró el código ${code.trim()}.`)
+  }, !scannerOpen && !ticket && !ticketAsk)
 
   async function quickHold() {
     if (!heldOn) return warn('Los carritos en espera están desactivados.')
@@ -1239,20 +1268,20 @@ export function PosPage() {
               placeholder="Efectivo recibido"
               className="w-full rounded-2xl bg-white/5 px-3 py-3 text-sm outline-none ring-1 ring-white/10 focus:ring-cyan-400/50"
             />
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setAmountPaid(String(total))}
-                className="rounded-full bg-white/10 px-3 py-1 text-xs"
+                className="rounded-full bg-cyan-400/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 ring-1 ring-cyan-400/30"
               >
-                Exacto
+                Efectivo exacto
               </button>
               {CASH_PRESETS.map((preset) => (
                 <button
                   key={preset}
                   type="button"
                   onClick={() => setAmountPaid(String(preset))}
-                  className="rounded-full bg-white/10 px-3 py-1 text-xs"
+                  className="rounded-full bg-white/10 px-3 py-1.5 text-xs"
                 >
                   {formatMoney(preset, locale, currency)}
                 </button>
@@ -1515,11 +1544,11 @@ export function PosPage() {
     }
   }
 
-  const toolButton = 'inline-flex items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 py-2 text-xs font-medium hover:bg-white/15 sm:gap-2 sm:px-3 sm:text-sm'
+  const toolButton = 'inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-white/10 px-2.5 text-xs font-medium hover:bg-white/15 sm:h-10 sm:gap-2 sm:px-3 sm:text-sm'
 
   return (
-    <div className="flex w-full flex-col gap-2 lg:min-h-0 lg:flex-1">
-      <div className="glass flex flex-wrap items-center gap-2 rounded-2xl p-2" role="toolbar" aria-label="Herramientas del punto de venta">
+    <div className="pos-shell flex w-full flex-col gap-2 lg:min-h-0 lg:flex-1">
+      <div className="glass flex flex-wrap items-center gap-1.5 rounded-2xl p-2" role="toolbar" aria-label="Herramientas del punto de venta">
         {heldOn ? <button type="button" onClick={openHeld} title={`Poner carrito en espera${hint('hold')}`} className={toolButton}>
           <PauseCircle className="h-4 w-4 text-cyan-300" />
           Carritos en espera
@@ -1613,7 +1642,7 @@ export function PosPage() {
               <Search className="pointer-events-none absolute left-4 top-1/2 h-7 w-7 -translate-y-1/2 text-cyan-300" />
               <input
                 ref={searchRef}
-                autoFocus
+                data-pos-search="true"
                 value={query}
                 onChange={(event) => { setQuery(event.target.value); setPick(0) }}
                 onKeyDown={handleKeyboardSearch}
@@ -1622,7 +1651,9 @@ export function PosPage() {
                 className="w-full rounded-2xl bg-black/30 py-4 pl-14 pr-14 text-xl font-medium outline-none ring-2 ring-cyan-400/40 focus:ring-cyan-400 sm:py-5 sm:text-2xl"
                 autoComplete="off"
               />
-              <ScanBarcode className="pointer-events-none absolute right-4 top-1/2 h-7 w-7 -translate-y-1/2 text-cyan-300" />
+              <button type="button" aria-label="Abrir cámara para escanear" title="Escanear con la cámara" onClick={() => { blurSearch(); setScannerOpen(true) }} className="absolute right-3 top-1/2 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-xl bg-white/10 text-cyan-300">
+                <Camera className="h-6 w-6" />
+              </button>
             </form>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs text-slate-400">
@@ -1681,6 +1712,7 @@ export function PosPage() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               ref={searchRef}
+              data-pos-search="true"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder={`Código de barras o nombre del producto${hint('search')}`}
@@ -1688,7 +1720,9 @@ export function PosPage() {
               className={`w-full rounded-xl bg-black/30 pl-10 pr-12 outline-none ring-1 ring-white/10 focus:ring-cyan-400/60 ${touch ? 'py-4 text-lg' : compact ? 'py-4 text-base' : 'py-3 text-sm'}`}
               autoComplete="off"
             />
-            <ScanBarcode className="pointer-events-none absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 text-cyan-300" />
+            <button type="button" aria-label="Abrir cámara para escanear" title="Escanear con la cámara" onClick={() => { blurSearch(); setScannerOpen(true) }} className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg bg-white/10 text-cyan-300">
+              <Camera className="h-5 w-5" />
+            </button>
           </form>
           {categoriesOn && !counter ? <CategoryBar products={products ?? []} value={activeCategory} onChange={setCategory} /> : null}
           {bestSellersOn && !counter && !query.trim() ? <BestSellers products={products ?? []} onPick={addProduct} money={(value) => formatMoney(value, locale, currency)} promoIds={promoIds} /> : null}
@@ -1723,7 +1757,7 @@ export function PosPage() {
               {activeCategory ? <button type="button" onClick={() => setCategory('')} className="mt-3 rounded-xl bg-white/10 px-3 py-2 text-sm">Ver todas las categorías</button> : null}
             </div>
           ) : (
-            <ul aria-label="Productos" className={`mt-2 grid min-h-0 flex-1 auto-rows-max content-start items-stretch gap-1.5 p-0.5 pb-24 lg:overflow-y-auto lg:pb-1 ${compact ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2' : counter ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2' : touch ? 'grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-2 md:pb-1 lg:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]' : split ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))]'}`}>
+            <ul aria-label="Productos" className={`mt-2 grid min-h-0 flex-1 auto-rows-max content-start items-stretch gap-1.5 p-0.5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:overflow-y-auto lg:pb-1 ${compact ? 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2' : counter ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2' : touch ? 'grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-2 md:pb-1 lg:grid-cols-[repeat(auto-fill,minmax(11rem,1fr))]' : split ? 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))]'}`}>
               {filtered.map((product) => {
                 const promo = promos.get(product.id ?? 0)
                 const stock = available(product)
@@ -1813,7 +1847,8 @@ export function PosPage() {
       <button
         type="button"
         onClick={() => setCartOpen(true)}
-        className={`neon-ember fixed bottom-4 right-4 z-20 items-center gap-2 rounded-full bg-orange-500 font-semibold text-white ${keyboard ? 'hidden' : touch ? 'flex px-6 py-4 text-base md:hidden' : 'flex px-4 py-3 text-sm lg:hidden'}`}
+        className={`neon-ember fixed right-4 z-20 items-center gap-2 rounded-full bg-orange-500 font-semibold text-white ${keyboard ? 'hidden' : touch ? 'flex px-6 py-4 text-base md:hidden' : 'flex px-4 py-3 text-sm lg:hidden'}`}
+        style={{ bottom: 'calc(1rem + env(safe-area-inset-bottom))' }}
       >
         <ShoppingBag className="h-4 w-4" />
         {cart.length} · {formatMoney(total, locale, currency)}
@@ -1821,10 +1856,10 @@ export function PosPage() {
 
       {cartOpen && !keyboard ? (
         <div className={`fixed inset-0 z-40 bg-black/70 p-2 ${touch ? 'md:hidden' : 'lg:hidden'}`}>
-          <div className="panel-solid ml-auto flex h-full max-w-md flex-col overflow-hidden rounded-3xl p-4">
+          <div className="panel-solid ml-auto flex h-full max-w-md flex-col overflow-hidden rounded-3xl p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button
               type="button"
-              onClick={() => setCartOpen(false)}
+              onClick={() => { setCartOpen(false); focusSearch() }}
               className="mb-3 self-end rounded-full bg-white/10 px-3 py-1 text-xs"
             >
               Cerrar
@@ -1838,7 +1873,7 @@ export function PosPage() {
       {unlockOpen ? <CreditUnlockDialog customerName={creditName || 'Este cliente'} days={customerMoraDays} onClose={() => setUnlockOpen(false)} onAuthorized={(pin) => { setCreditOverridePin(pin); setUnlockOpen(false) }} /> : null}
 
       {heldOpen && heldOn ? (
-        <PosDialog title="Carritos en espera" onClose={() => setHeldOpen(false)}>
+        <PosDialog title="Carritos en espera" onClose={() => { setHeldOpen(false); focusSearch() }}>
           {cart.length > 0 ? (
             <form className="mb-4 grid gap-2 rounded-2xl bg-white/5 p-3" onSubmit={(event) => { event.preventDefault(); void pauseCart() }}>
               <p className="text-sm font-medium">Pausar la venta actual</p>
@@ -1872,7 +1907,7 @@ export function PosPage() {
       ) : null}
 
       {quoteDeliveryAsk ? (
-        <PosDialog title="¿Cómo se entrega esta venta?" onClose={() => setQuoteDeliveryAsk(false)}>
+        <PosDialog title="¿Cómo se entrega esta venta?" onClose={() => { setQuoteDeliveryAsk(false); focusSearch() }}>
           <p className="mb-3 text-sm text-slate-400">Elige la forma de entrega para convertir la cotización en venta.</p>
           <div className="grid gap-2 sm:grid-cols-2">
             <button type="button" onClick={() => { setDeliveryMode('pickup'); setQuoteDeliveryAsk(false) }} className="flex flex-col items-center gap-1 rounded-2xl bg-white/10 px-3 py-4 text-sm font-semibold hover:bg-white/15">
@@ -1888,7 +1923,7 @@ export function PosPage() {
       ) : null}
 
       {discountOpen && canDiscount ? (
-        <PosDialog title="Aplicar descuento" onClose={() => setDiscountOpen(false)}>
+        <PosDialog title="Aplicar descuento" onClose={() => { setDiscountOpen(false); focusSearch() }}>
           <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); setDiscountOpen(false); inform(discountAmount > 0 ? `Descuento de ${money(discountAmount)} aplicado.` : 'Descuento eliminado.') }}>
             <div className="flex gap-2">
               <div className="flex rounded-2xl bg-white/5 p-1 text-sm">
@@ -1909,9 +1944,19 @@ export function PosPage() {
         </PosDialog>
       ) : null}
 
-      {calculatorOpen && calculatorOn ? <QuickCalculator onClose={() => setCalculatorOpen(false)} /> : null}
-      {customerOpen ? <QuickCustomerDialog onClose={() => setCustomerOpen(false)} onCreated={(id) => setCustomerId(String(id))} /> : null}
-      {previousOpen ? <PreviousSalesModal onClose={() => setPreviousOpen(false)} /> : null}
+      {calculatorOpen && calculatorOn ? <QuickCalculator onClose={() => { setCalculatorOpen(false); focusSearch() }} /> : null}
+      {customerOpen ? <QuickCustomerDialog onClose={() => { setCustomerOpen(false); focusSearch() }} onCreated={(id) => setCustomerId(String(id))} /> : null}
+      {previousOpen ? <PreviousSalesModal onClose={() => { setPreviousOpen(false); focusSearch() }} /> : null}
+      {scannerOpen ? <BarcodeScanner onScan={(code) => {
+        setScannerOpen(false)
+        const exact = (products ?? []).find((product) => product.barcode.toLowerCase() === code.trim().toLowerCase())
+        if (exact) addProduct(exact)
+        else {
+          setQuery(code.trim())
+          setError(`No se encontró el código ${code.trim()}.`)
+          keepSearchReady()
+        }
+      }} onClose={() => { setScannerOpen(false); keepSearchReady() }} /> : null}
 
       {drawerNotice ? <p role="status" className="text-sm text-cyan-200">{drawerNotice}</p> : null}
       {ticketAsk && settings ? (

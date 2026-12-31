@@ -61,7 +61,7 @@ export function IdleLock() {
             <p className="text-xs text-slate-400">Escribe tu PIN para continuar. El carrito se conserva.</p>
           </div>
         </div>
-        <PinPad value={pin} onChange={setPin} onSubmit={() => void unlock()} disabled={busy} submitLabel={busy ? 'Revisando…' : 'Desbloquear'} />
+        <PinPad value={pin} onChange={setPin} onSubmit={() => void unlock()} disabled={busy} submitLabel={busy ? 'Revisando…' : 'Desbloquear'} expectedLength={session.user.pinLength} />
         {error ? <p role="alert" className="mt-3 text-sm text-orange-300">{error}</p> : null}
       </div>
     </div>

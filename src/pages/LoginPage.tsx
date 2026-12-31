@@ -1,15 +1,19 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { KeyRound, ShieldPlus, UserRound } from 'lucide-react'
-import { useMemo, useState, type FormEvent } from 'react'
+import { KeyRound, LogIn, ShieldPlus, UserRound } from 'lucide-react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { PinPad } from '../components/PinPad'
 import { StoreLogo } from '../components/StoreLogo'
 import { UserAvatar } from '../components/ProfilePanel'
 import { UpdateBanner } from '../components/UpdateBanner'
 import { useSession } from '../context/SessionContext'
+import { cloudProfileHint } from '../db/admin'
 import { db, getSettings } from '../db/database'
+import { recoverCloudPassword, signInCloud } from '../lib/cloudAuth'
+import { isPrivateBrowsing } from '../lib/privateMode'
+import { isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser } from '../types'
 
-type AccessView = 'welcome' | 'profiles' | 'pin' | 'quick' | 'create'
+type AccessView = 'welcome' | 'profiles' | 'pin' | 'quick' | 'create' | 'cloud' | 'recover'
 
 function roleLabel(user: AppUser): string {
   if (user.role === 'admin') return user.primaryAdmin ? 'Administrador principal' : 'Administrador'
@@ -17,7 +21,7 @@ function roleLabel(user: AppUser): string {
 }
 
 export function LoginPage() {
-  const { loginUser, loginQuickPin, createAdmin } = useSession()
+  const { loginUser, loginQuickPin, loginCloud, createAdmin } = useSession()
   const settings = useLiveQuery(() => getSettings())
   const users = useLiveQuery(async () => {
     const list = await db.users.filter((user) => user.active).toArray()
@@ -28,24 +32,35 @@ export function LoginPage() {
   }, [])
   const ready = users !== undefined
   const firstSetup = ready && users.length === 0
+  const [privateMode, setPrivateMode] = useState(false)
   const [view, setView] = useState<AccessView>('welcome')
   const [selected, setSelected] = useState<AppUser | null>(null)
   const [pin, setPin] = useState('')
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [form, setForm] = useState({ name: '', username: '', phone: '', email: '', pin: '', confirm: '' })
+  const [cloud, setCloud] = useState({ email: '', password: '' })
+  const onboarding = firstSetup || privateMode
+
+  useEffect(() => {
+    void isPrivateBrowsing().then(setPrivateMode)
+  }, [])
 
   const title = useMemo(() => {
-    if (view === 'create') return 'Crear cuenta de administrador'
+    if (view === 'create') return firstSetup ? 'Crear cuenta de administrador' : 'Crear cuenta de administrador'
+    if (view === 'cloud') return 'Iniciar sesión'
+    if (view === 'recover') return 'Recuperar acceso'
     if (view === 'profiles') return 'Elige tu perfil'
     if (view === 'pin') return selected?.name ?? 'Escribe tu PIN'
     if (view === 'quick') return 'Acceso rápido por PIN'
-    return firstSetup ? 'Configura FerrePOS' : 'Bienvenido'
-  }, [firstSetup, selected?.name, view])
+    return onboarding ? 'Configura FerrePOS' : 'Bienvenido'
+  }, [firstSetup, onboarding, selected?.name, view])
 
   async function run(task: () => Promise<void>) {
     setBusy(true)
     setError('')
+    setNotice('')
     try {
       await task()
     } catch (err) {
@@ -81,6 +96,41 @@ export function LoginPage() {
     await run(() => createAdmin(form))
   }
 
+  async function handleCloud(event: FormEvent) {
+    event.preventDefault()
+    await run(async () => {
+      const email = await signInCloud(cloud.email, cloud.password)
+      setCloud((current) => ({ ...current, password: '' }))
+      try {
+        await loginCloud(email)
+      } catch (err) {
+        if (err instanceof Error && err.message === 'NEED_DEVICE_PIN') {
+          const hint = await cloudProfileHint(email)
+          setForm({
+            name: hint.name,
+            username: hint.username,
+            phone: hint.phone,
+            email,
+            pin: '',
+            confirm: '',
+          })
+          setNotice('Nube conectada. Crea el PIN de este dispositivo para entrar y seguir cobrando sin internet.')
+          setView('create')
+          return
+        }
+        throw err
+      }
+    })
+  }
+
+  async function handleRecover(event: FormEvent) {
+    event.preventDefault()
+    await run(async () => {
+      await recoverCloudPassword(cloud.email)
+      setNotice('Revisa tu correo. Te enviamos un enlace para restablecer la contraseña.')
+    })
+  }
+
   return (
     <div className="flex min-h-svh flex-col">
       <UpdateBanner />
@@ -94,29 +144,39 @@ export function LoginPage() {
           <p className="mt-2 text-sm text-slate-400">
             {!ready
               ? 'Revisando perfiles de este dispositivo…'
-              : firstSetup
-              ? 'Este dispositivo todavía no tiene una cuenta. Crea el administrador para empezar a cobrar.'
+              : onboarding
+              ? 'Este dispositivo todavía no tiene una sesión local. Crea el administrador o entra con tu correo de Supabase.'
               : 'Entra con tu perfil y PIN. El acceso funciona sin internet.'}
           </p>
+          {privateMode ? <p className="mt-2 text-xs text-orange-200">Estás en modo privado o incógnito. Los datos locales no se conservan al cerrar esta ventana.</p> : null}
 
           {view === 'welcome' && ready ? (
             <div className="mt-6 grid gap-3">
-              {firstSetup ? null : (
-                <button type="button" onClick={openProfiles} className="flex items-center justify-center gap-2 rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950">
-                  <UserRound className="h-4 w-4" />
-                  Iniciar Sesión
-                </button>
-              )}
-              {firstSetup ? (
-                <button type="button" onClick={() => { setError(''); setView('create') }} className="flex items-center justify-center gap-2 rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950">
-                  <ShieldPlus className="h-4 w-4" />
-                  Crear Cuenta (Administrador)
-                </button>
+              {onboarding ? (
+                <>
+                  <button type="button" onClick={() => { setError(''); setNotice(''); setView(firstSetup ? 'create' : 'profiles') }} className="flex items-center justify-center gap-2 rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950">
+                    <ShieldPlus className="h-4 w-4" />
+                    Crear Cuenta (Administrador)
+                  </button>
+                  <button type="button" onClick={() => { setError(''); setNotice(''); setView('cloud') }} className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 py-3 text-sm font-semibold">
+                    <LogIn className="h-4 w-4" />
+                    Iniciar sesión
+                  </button>
+                </>
               ) : (
-                <button type="button" onClick={() => { setPin(''); setError(''); setView('quick') }} className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 py-3 text-sm font-semibold">
-                  <KeyRound className="h-4 w-4" />
-                  Acceso rápido por PIN
-                </button>
+                <>
+                  <button type="button" onClick={openProfiles} className="flex items-center justify-center gap-2 rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950">
+                    <UserRound className="h-4 w-4" />
+                    Iniciar Sesión
+                  </button>
+                  <button type="button" onClick={() => { setPin(''); setError(''); setView('quick') }} className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 py-3 text-sm font-semibold">
+                    <KeyRound className="h-4 w-4" />
+                    Acceso rápido por PIN
+                  </button>
+                  <button type="button" onClick={() => { setError(''); setNotice(''); setView('cloud') }} className="text-sm text-cyan-200">
+                    Iniciar sesión con correo o recuperar acceso
+                  </button>
+                </>
               )}
             </div>
           ) : null}
@@ -155,16 +215,57 @@ export function LoginPage() {
                   </div>
                 </div>
               ) : null}
-              <PinPad value={pin} onChange={setPin} onSubmit={() => void (view === 'quick' ? submitQuickPin() : submitPin())} disabled={busy} submitLabel={busy ? 'Entrando…' : 'Entrar'} />
+              <PinPad
+                value={pin}
+                onChange={setPin}
+                onSubmit={() => void (view === 'quick' ? submitQuickPin() : submitPin())}
+                onCancel={() => setView(view === 'quick' && !firstSetup ? 'welcome' : 'profiles')}
+                disabled={busy}
+                submitLabel={busy ? 'Entrando…' : 'Entrar'}
+                expectedLength={view === 'pin' ? selected?.pinLength : undefined}
+              />
               {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
               <button type="button" onClick={() => setView(view === 'quick' && !firstSetup ? 'welcome' : 'profiles')} className="text-sm text-slate-400">Volver</button>
             </div>
           ) : null}
 
+          {view === 'cloud' ? (
+            <form onSubmit={(event) => void handleCloud(event)} className="mt-5 grid gap-3">
+              <p className="text-sm text-slate-400">
+                {isSupabaseConfigured()
+                  ? 'Usa el correo y la contraseña de tu cuenta de Supabase. El mismo acceso funciona en PC y en el celular.'
+                  : 'Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para entrar con correo.'}
+              </p>
+              <input value={cloud.email} onChange={(event) => setCloud((current) => ({ ...current, email: event.target.value }))} className="field" placeholder="Correo electrónico" type="email" autoComplete="username" />
+              <input value={cloud.password} onChange={(event) => setCloud((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Contraseña" type="password" autoComplete="current-password" />
+              {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
+              {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
+              <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
+                {busy ? 'Entrando…' : 'Iniciar sesión'}
+              </button>
+              <button type="button" onClick={() => { setError(''); setNotice(''); setView('recover') }} className="text-sm text-cyan-200">Olvidé mi contraseña</button>
+              <button type="button" onClick={() => setView('welcome')} className="text-sm text-slate-400">Volver</button>
+            </form>
+          ) : null}
+
+          {view === 'recover' ? (
+            <form onSubmit={(event) => void handleRecover(event)} className="mt-5 grid gap-3">
+              <p className="text-sm text-slate-400">Escribe el correo de tu cuenta. Te enviaremos un enlace para restablecer la contraseña.</p>
+              <input value={cloud.email} onChange={(event) => setCloud((current) => ({ ...current, email: event.target.value }))} className="field" placeholder="Correo electrónico" type="email" autoComplete="username" />
+              {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
+              {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
+              <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
+                {busy ? 'Enviando…' : 'Enviar enlace de recuperación'}
+              </button>
+              <button type="button" onClick={() => setView('cloud')} className="text-sm text-slate-400">Volver</button>
+            </form>
+          ) : null}
+
           {view === 'create' ? (
             <form onSubmit={(event) => void handleCreate(event)} className="mt-5 grid gap-3">
+              {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
               <input value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="field" placeholder="Nombre completo" autoComplete="name" />
-              <input value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} className="field" placeholder="Nombre de usuario (ej. admin o serway)" autoComplete="username" />
+              <input value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} className="field" placeholder="Nombre de usuario (ej. admin o cajero1)" autoComplete="username" />
               <input value={form.phone} onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))} className="field" placeholder="Número de celular" type="tel" autoComplete="tel" />
               <input value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} className="field" placeholder="Correo electrónico para recuperación" type="email" autoComplete="email" />
               <input value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder="PIN de 4 o 6 dígitos" inputMode="numeric" autoComplete="new-password" />
@@ -173,7 +274,7 @@ export function LoginPage() {
               <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
                 {busy ? 'Creando cuenta…' : 'Crear cuenta y entrar'}
               </button>
-              <button type="button" onClick={() => setView('welcome')} className="text-sm text-slate-400">Volver</button>
+              <button type="button" onClick={() => setView(onboarding ? 'welcome' : 'cloud')} className="text-sm text-slate-400">Volver</button>
             </form>
           ) : null}
 

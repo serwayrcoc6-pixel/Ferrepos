@@ -410,7 +410,7 @@ export function AppShell() {
         <UpdateBanner />
         {showStockAlerts ? <StockAlertBar /> : null}
         </div>
-        <main className={`w-full flex-1 ${posMode ? 'p-1.5 md:p-2 lg:flex lg:min-h-0 lg:flex-col' : 'p-3 md:p-4'}`}>
+        <main className={`w-full flex-1 ${posMode ? 'p-1.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:p-2 lg:flex lg:min-h-0 lg:flex-col' : 'p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:p-4'}`}>
           <Outlet />
         </main>
       </div>

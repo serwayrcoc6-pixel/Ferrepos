@@ -1,4 +1,5 @@
 import { db, enqueueSync, getSettings } from './database'
+import { getSupabase } from '../lib/supabase'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
 import { productLabel } from '../lib/sizes'
 import { adminPermissions, cleanAccessPin, effectivePermissions, hashPin, idleLockMinutes, newSalt, normalizePermissions, PERMISSIONS_VERSION, RESET_PERMISSION, pinHashNeedsUpgrade, verifyPin, type IdleLockMinutes } from '../lib/auth'
@@ -51,19 +52,30 @@ export async function loginWithPin(username: string, pin: string): Promise<AppUs
   if (user.id && pinHashNeedsUpgrade(user.pinHash)) {
     const pinSalt = newSalt()
     const pinHash = await hashPin(cleanPin, pinSalt)
-    await db.users.update(user.id, { pinSalt, pinHash })
-    return { ...user, pinSalt, pinHash }
+    const pinLength = cleanPin.length === 6 ? 6 : 4
+    await db.users.update(user.id, { pinSalt, pinHash, pinLength })
+    return { ...user, pinSalt, pinHash, pinLength }
+  }
+  if (user.id && user.pinLength !== cleanPin.length) {
+    const pinLength = cleanPin.length === 6 ? 6 : 4
+    await db.users.update(user.id, { pinLength })
+    return { ...user, pinLength }
   }
   return user
 }
 
 async function finishLogin(user: AppUser, pin: string): Promise<AppUser> {
   writeLoginGuard(0, 0)
+  const pinLength = pin.length === 6 ? 6 : 4
   if (user.id && pinHashNeedsUpgrade(user.pinHash)) {
     const pinSalt = newSalt()
     const pinHash = await hashPin(pin, pinSalt)
-    await db.users.update(user.id, { pinSalt, pinHash })
-    return { ...user, pinSalt, pinHash }
+    await db.users.update(user.id, { pinSalt, pinHash, pinLength })
+    return { ...user, pinSalt, pinHash, pinLength }
+  }
+  if (user.id && user.pinLength !== pinLength) {
+    await db.users.update(user.id, { pinLength })
+    return { ...user, pinLength }
   }
   return user
 }
@@ -128,6 +140,7 @@ export async function createInitialAdmin(input: { name: string; username: string
     email,
     pinSalt,
     pinHash: await hashPin(pin, pinSalt),
+    pinLength: pin.length === 6 ? 6 : 4,
     role: 'admin',
     primaryAdmin: true,
     idleLockMinutes: 0,
@@ -141,6 +154,38 @@ export async function createInitialAdmin(input: { name: string; username: string
   const user = await db.users.get(id)
   if (!user) throw new Error('No se pudo crear la cuenta de administrador.')
   return user
+}
+
+export async function findLocalUserByEmail(email: string): Promise<AppUser | undefined> {
+  const clean = cleanEmail(email)?.toLowerCase()
+  if (!clean) return undefined
+  const users = await db.users.filter((user) => user.active && (user.email ?? '').toLowerCase() === clean).toArray()
+  return users.sort((a, b) => Number(Boolean(b.primaryAdmin)) - Number(Boolean(a.primaryAdmin)))[0]
+}
+
+export async function loginWithCloudEmail(email: string): Promise<AppUser> {
+  const local = await findLocalUserByEmail(email)
+  if (local) return local
+  if ((await db.users.count()) > 0) {
+    throw new Error('Ese correo no coincide con un perfil de este dispositivo. Entra con tu PIN o pide al administrador.')
+  }
+  throw new Error('NEED_DEVICE_PIN')
+}
+
+export async function cloudProfileHint(email: string): Promise<{ name: string; username: string; phone: string }> {
+  const clean = cleanEmail(email) ?? email.trim()
+  let name = ''
+  let username = (clean.split('@')[0] ?? 'admin').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 32)
+  let phone = ''
+  if (username.length < 3) username = 'admin'
+  const supabase = getSupabase()
+  if (!supabase) return { name, username, phone }
+  const { data } = await supabase.from('users').select('name, username, phone, email').eq('email', clean).limit(1)
+  const remote = data?.[0] as { name?: string; username?: string; phone?: string } | undefined
+  if (remote?.name) name = remote.name
+  if (remote?.username && /^[a-z0-9._-]{3,32}$/.test(remote.username)) username = remote.username
+  if (remote?.phone) phone = remote.phone
+  return { name, username, phone }
 }
 
 export async function primaryAdminId(): Promise<number | undefined> {
@@ -240,6 +285,7 @@ export async function saveUser(input: ContactInfo & {
       const pin = cleanAccessPin(input.pin)
       next.pinSalt = newSalt()
       next.pinHash = await hashPin(pin, next.pinSalt)
+      next.pinLength = pin.length === 6 ? 6 : 4
     }
     if (current.role === 'admin' && (input.role !== 'admin' || !input.active)) {
       const admins = await db.users.filter((user) => user.role === 'admin' && user.active).count()
@@ -259,6 +305,7 @@ export async function saveUser(input: ContactInfo & {
     username,
     pinSalt,
     pinHash: await hashPin(pin, pinSalt),
+    pinLength: pin.length === 6 ? 6 : 4,
     idleLockMinutes: 0,
     role: input.role,
     roleId: input.role === 'admin' ? undefined : input.roleId,
@@ -300,6 +347,7 @@ export async function updateOwnProfile(input: { name: string; currentPin: string
     const pin = cleanAccessPin(input.newPin)
     next.pinSalt = newSalt()
     next.pinHash = await hashPin(pin, next.pinSalt)
+    next.pinLength = pin.length === 6 ? 6 : 4
   }
   await db.users.update(current.id, next)
 }
@@ -328,7 +376,7 @@ export async function resetUserPin(id: number, newPin: string): Promise<void> {
   }
   const pin = cleanAccessPin(newPin)
   const pinSalt = newSalt()
-  await db.users.update(current.id, { pinSalt, pinHash: await hashPin(pin, pinSalt) })
+  await db.users.update(current.id, { pinSalt, pinHash: await hashPin(pin, pinSalt), pinLength: pin.length === 6 ? 6 : 4 })
 }
 
 export async function saveRole(input: { id?: number; name: string; permissions: Permission[] }): Promise<number> {

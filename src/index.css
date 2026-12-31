@@ -555,6 +555,10 @@ html[data-theme='light'] .status-text-out {
   .promo-badge::after { display: none; }
 }
 
+.pos-shell {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
 .pos-compact input,
 .pos-compact select {
   min-height: 3rem;
