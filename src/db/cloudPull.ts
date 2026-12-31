@@ -419,7 +419,7 @@ export async function pushStoreSettings(): Promise<void> {
   const session = await supabase.auth.getSession()
   if (!session.data.session) return
   const settings = await getSettings()
-  if (!settings.storeName && !settings.storeAddress && !settings.storePhone) return
+  if (!settings.negocioId && !settings.storeName && !settings.storeAddress && !settings.storePhone) return
   const negocioId = settings.negocioId || (await getNegocioId())
   await supabase.from('settings').upsert({
     id: negocioId || 'main',

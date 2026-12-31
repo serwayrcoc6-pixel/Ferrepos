@@ -1,6 +1,6 @@
 import { db, enqueueSync, getSettings } from './database'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
-import { claimSyncMembership, cleanPassword, createNegocio, fetchLoginProfile, getCloudIdentity, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
+import { claimSyncMembership, cleanPassword, createNegocio, ensureNegocio, fetchLoginProfile, getCloudIdentity, registerNegocioMember, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
 import { pullCloudData, upsertCloudUser } from './cloudPull'
 import { getNegocioId, newNegocioId, assertSameNegocio, resolveRemoteNegocio, stampLocalNegocio, ensureLocalNegocio, setNegocioId } from '../lib/negocio'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
@@ -140,12 +140,16 @@ export async function createInitialAdmin(input: { name: string; username: string
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) throw new Error('El usuario debe tener 3 a 32 caracteres: letras, números, punto, guion o guion bajo.')
   if (!phone) throw new Error('Escribe tu número de celular.')
   if (!email) throw new Error('Escribe un correo para recuperar el acceso.')
-  const negocioId = newNegocioId()
+  let negocioId = newNegocioId()
   if (isSupabaseConfigured()) {
     if (!navigator.onLine) throw new Error('Conéctate a internet para crear la cuenta y poder entrar desde otros dispositivos.')
     await signUpCloud({ email, password, username, name, phone })
     await claimSyncMembership()
     await createNegocio(negocioId, name)
+    const ensured = await ensureNegocio()
+    if (ensured && ensured === negocioId) negocioId = ensured
+    else if (ensured && !negocioId) negocioId = ensured
+    await registerNegocioMember(negocioId, email)
   }
   await stampLocalNegocio(negocioId)
   const settings = await getSettings()
@@ -177,6 +181,14 @@ export async function createInitialAdmin(input: { name: string; username: string
     syncStatus: 'pending',
   })
   await enqueueSync('users', id, 'upsert')
+  if (isSupabaseConfigured() && navigator.onLine) {
+    const { pushNewAdminProfile, formatSyncError } = await import('./sync')
+    try {
+      await pushNewAdminProfile(id)
+    } catch (error) {
+      throw new Error(`La cuenta se creó en este dispositivo, pero no se pudo subir a Supabase: ${formatSyncError(error)}`)
+    }
+  }
   const user = await db.users.get(id)
   if (!user) throw new Error('No se pudo crear la cuenta de administrador.')
   return user

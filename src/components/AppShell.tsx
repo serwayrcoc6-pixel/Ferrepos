@@ -124,6 +124,7 @@ export function AppShell() {
   const posMode = location.pathname === '/caja'
   const session = useSession()
   const pending = useLiveQuery(() => db.syncQueue.count(), [], 0)
+  const syncError = useLiveQuery(async () => (await db.syncQueue.filter((item) => Boolean(item.lastError)).first())?.lastError ?? '', [], '')
   const settings = useLiveQuery(() => getSettings())
   const shift = useLiveQuery(() => getOpenShift())
   const [syncMessage, setSyncMessage] = useState('')
@@ -315,6 +316,7 @@ export function AppShell() {
         {nav}
         <div className="mt-3 shrink-0 space-y-2">
           {syncMessage ? <p role="status" className="rounded-xl bg-white/5 p-2 text-xs text-slate-400">{syncMessage}</p> : null}
+          {syncError ? <p role="alert" className="rounded-xl bg-rose-500/10 p-2 text-xs text-rose-200">Error de sincronización: {syncError}</p> : null}
           <button type="button" onClick={session.logout} className="flex w-full items-center justify-center gap-2 rounded-2xl bg-white/10 px-3 py-2 text-sm">
             <LogOut className="h-4 w-4" />
             Salir

@@ -70,6 +70,20 @@ function creditPayload(credit: CreditAccount) {
   }
 }
 
+export function formatSyncError(error: unknown): string {
+  if (!error) return 'Error de sincronización'
+  if (typeof error === 'string' && error.trim()) return error.trim()
+  if (error instanceof Error && error.message.trim()) return error.message.trim()
+  if (typeof error === 'object') {
+    const item = error as { message?: unknown; details?: unknown; hint?: unknown; code?: unknown }
+    const parts = [item.message, item.details, item.hint, item.code]
+      .map((part) => (typeof part === 'string' ? part.trim() : ''))
+      .filter(Boolean)
+    if (parts.length) return parts.join(' · ')
+  }
+  return 'Error de sincronización'
+}
+
 async function withTenant(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
   const negocioId = await getNegocioId()
   return negocioId ? { ...payload, negocio_id: negocioId, pendiente_sincronizar: false, updated_at: payload.updated_at ?? new Date().toISOString() } : payload
@@ -79,15 +93,20 @@ async function upsertWithExtras(table: string, base: Record<string, unknown>, ex
   const supabase = getSupabase()!
   const stamped = await withTenant({ ...base, ...extras })
   const first = await supabase.from(table).upsert(stamped, { onConflict: 'negocio_id,local_id' })
-  if (first.error) {
-    const retry = await supabase.from(table).upsert(stamped, { onConflict: 'local_id' })
-    if (!retry.error) return retry
+  if (!first.error) return first
+  const retry = await supabase.from(table).upsert(stamped, { onConflict: 'local_id' })
+  if (!retry.error) return retry
+  if (first.error.code === 'PGRST204' || first.error.code === '42703' || retry.error.code === 'PGRST204' || retry.error.code === '42703') {
+    const withoutStamp = { ...stamped }
+    delete withoutStamp.updated_at
+    delete withoutStamp.pendiente_sincronizar
+    const third = await supabase.from(table).upsert(withoutStamp, { onConflict: 'negocio_id,local_id' })
+    if (!third.error) return third
+    const fourth = await supabase.from(table).upsert(withoutStamp, { onConflict: 'local_id' })
+    if (!fourth.error) return fourth
+    return fourth.error ? fourth : third
   }
-  // Older schemas may not have the newer columns yet.
-  if (first.error && (first.error.code === 'PGRST204' || first.error.code === '42703')) {
-    return supabase.from(table).upsert(base, { onConflict: 'local_id' })
-  }
-  return first
+  return retry.error ? retry : first
 }
 
 async function patchOptional(table: string, key: string, value: unknown, patch: Record<string, unknown>) {
@@ -402,12 +421,12 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
       await pushQueueItem(item.id)
       pushed += 1
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Error de sincronización'
+      const message = formatSyncError(error)
       await db.syncQueue.update(item.id, {
         attempts: item.attempts + 1,
         lastError: message,
       })
-      return { ok: false, skipped: false, pushed, message }
+      return { ok: false, skipped: false, pushed, message: `Error de sincronización: ${message}` }
     }
   }
 
@@ -422,4 +441,34 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
 
 export async function pendingSyncCount(): Promise<number> {
   return db.syncQueue.count()
+}
+
+export async function pushNewAdminProfile(userId: number): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase || !isSupabaseConfigured()) return
+  const user = await db.users.get(userId)
+  if (!user) throw new Error('No se encontró el administrador recién creado.')
+  const { error } = await upsertWithExtras('users', {
+    local_id: user.id,
+    name: user.name,
+    username: user.username,
+    role: user.role,
+    permissions: user.permissions,
+    active: user.active,
+    created_at: new Date(user.createdAt).toISOString(),
+  }, {
+    phone: user.phone ?? null,
+    address: user.address ?? null,
+    email: user.email ?? null,
+    email_notifications: Boolean(user.emailNotifications),
+    pin_salt: user.pinSalt || null,
+    pin_hash: user.pinHash || null,
+    pin_length: user.pinLength ?? null,
+    debe_cambiar_password: Boolean(user.debeCambiarPassword),
+    primary_admin: true,
+  })
+  if (error) throw new Error(formatSyncError(error))
+  await db.users.update(userId, { syncStatus: 'synced', pendienteSincronizar: false })
+  const queued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === userId).toArray()
+  await db.syncQueue.bulkDelete(queued.map((item) => item.id!).filter(Boolean))
 }

@@ -48,7 +48,7 @@ export function useNotifications(): AppNotice[] {
     returns: await db.returns.toArray(),
     expiring: await db.products.filter((product) => Boolean(product.expiresAt) && product.stock > 0).toArray(),
     warranties: await db.warranties.filter((item) => item.status === 'open' || item.status === 'review').count(),
-    syncErrors: await db.syncQueue.filter((item) => Boolean(item.lastError)).count(),
+    syncErrors: await db.syncQueue.filter((item) => Boolean(item.lastError)).toArray(),
     now: Date.now(),
   }))
 
@@ -114,8 +114,9 @@ export function useNotifications(): AppNotice[] {
     if (data.warranties && settings.modules.returns && session.can('salesWarranties')) {
       notices.push({ id: `warranty-${data.warranties}`, kind: 'warranty', title: `${data.warranties} ${data.warranties === 1 ? 'garantía pendiente' : 'garantías pendientes'}`, detail: 'Revisa los reclamos de clientes.', to: '/devoluciones' })
     }
-    if (data.syncErrors && session.admin) {
-      notices.push({ id: `sync-${data.syncErrors}`, kind: 'sync', title: 'Error de sincronización', detail: `${data.syncErrors} cambios no se pudieron enviar a la nube.`, to: '/respaldos' })
+    if (data.syncErrors.length && session.admin) {
+      const reason = data.syncErrors.find((item) => item.lastError)?.lastError
+      notices.push({ id: `sync-${data.syncErrors.length}`, kind: 'sync', title: 'Error de sincronización', detail: reason || `${data.syncErrors.length} cambios no se pudieron enviar a la nube.`, to: '/respaldos' })
     }
     return notices
   }, [data, payroll, today, session])

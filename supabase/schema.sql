@@ -1185,5 +1185,111 @@ grant execute on function public.claim_sync_membership() to authenticated;
 grant execute on function public.current_negocio_id() to authenticated;
 grant execute on function public.my_negocio_id() to authenticated;
 
+-- Alta de negocio nuevo: no reutilizar el primer negocio existente.
+alter table public.users add column if not exists updated_at timestamptz not null default now();
+
+create or replace function public.ensure_negocio()
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  current_id uuid;
+  assigned uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para sincronizar.';
+  end if;
+  current_id := public.current_negocio_id();
+  if current_id is not null then
+    return current_id;
+  end if;
+  select negocio_id into assigned
+  from public.users
+  where email is not null
+    and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+  limit 1;
+  if assigned is null then
+    assigned := gen_random_uuid();
+    insert into public.negocios (id, name) values (assigned, 'Mi Negocio');
+  end if;
+  insert into public.sync_members (user_id, negocio_id) values (auth.uid(), assigned)
+  on conflict (user_id) do update set negocio_id = coalesce(public.sync_members.negocio_id, excluded.negocio_id);
+  insert into public.negocio_miembros (user_id, negocio_id, email)
+  values (auth.uid(), assigned, auth.jwt() ->> 'email')
+  on conflict (user_id) do update set negocio_id = excluded.negocio_id, email = excluded.email;
+  return assigned;
+end;
+$$;
+
+create or replace function public.register_negocio_member(negocio uuid, correo text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para vincular el negocio.';
+  end if;
+  insert into public.negocios (id, name) values (negocio, 'Mi Negocio')
+  on conflict (id) do nothing;
+  insert into public.sync_members (user_id, negocio_id) values (auth.uid(), negocio)
+  on conflict (user_id) do update set negocio_id = excluded.negocio_id;
+  insert into public.negocio_miembros (user_id, negocio_id, email)
+  values (auth.uid(), negocio, correo)
+  on conflict (user_id) do update set negocio_id = excluded.negocio_id, email = excluded.email;
+end;
+$$;
+
+drop policy if exists "ferrepos negocios read" on public.negocios;
+drop policy if exists "ferrepos negocios write" on public.negocios;
+drop policy if exists "ferrepos negocios update" on public.negocios;
+create policy "ferrepos negocios read" on public.negocios
+  for select to authenticated
+  using (id = public.current_negocio_id() or id in (select negocio_id from public.negocio_miembros where user_id = auth.uid()));
+create policy "ferrepos negocios write" on public.negocios
+  for insert to authenticated
+  with check (true);
+create policy "ferrepos negocios update" on public.negocios
+  for update to authenticated
+  using (id = public.current_negocio_id())
+  with check (id = public.current_negocio_id());
+
+drop policy if exists "ferrepos sync member read" on public.sync_members;
+drop policy if exists "ferrepos sync member write" on public.sync_members;
+drop policy if exists "ferrepos sync member update" on public.sync_members;
+create policy "ferrepos sync member read" on public.sync_members
+  for select to authenticated
+  using (user_id = auth.uid());
+create policy "ferrepos sync member write" on public.sync_members
+  for insert to authenticated
+  with check (user_id = auth.uid());
+create policy "ferrepos sync member update" on public.sync_members
+  for update to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+
+drop policy if exists "ferrepos negocio miembros read" on public.negocio_miembros;
+drop policy if exists "ferrepos negocio miembros write" on public.negocio_miembros;
+drop policy if exists "ferrepos negocio miembros update" on public.negocio_miembros;
+create policy "ferrepos negocio miembros read" on public.negocio_miembros
+  for select to authenticated
+  using (user_id = auth.uid() or negocio_id = public.current_negocio_id());
+create policy "ferrepos negocio miembros write" on public.negocio_miembros
+  for insert to authenticated
+  with check (user_id = auth.uid());
+create policy "ferrepos negocio miembros update" on public.negocio_miembros
+  for update to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+
+grant execute on function public.ensure_negocio() to authenticated;
+grant execute on function public.register_negocio_member(uuid, text) to authenticated;
+grant select, insert, update on table public.negocios to authenticated;
+grant select, insert, update on table public.negocio_miembros to authenticated;
+grant select, insert, update on table public.sync_members to authenticated;
+
 -- Después de crear tu usuario en Authentication, autoriza su sincronización:
 -- insert into public.sync_members (user_id) values ('UUID-DEL-USUARIO');

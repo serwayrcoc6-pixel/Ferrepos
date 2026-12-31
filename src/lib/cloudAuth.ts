@@ -172,7 +172,29 @@ export async function ensureNegocio(): Promise<string | undefined> {
   if (!supabase) return undefined
   const { data, error } = await supabase.rpc('ensure_negocio')
   if (!error && typeof data === 'string' && data) return data
+  if (error && error.code !== 'PGRST202' && !/could not find the function/i.test(error.message)) {
+    throw new Error(error.message || 'No se pudo vincular el negocio en la nube.')
+  }
   return undefined
+}
+
+export async function registerNegocioMember(negocioId: string, email: string): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase) return
+  const session = await supabase.auth.getSession()
+  const userId = session.data.session?.user.id
+  if (!userId) throw new Error('No hay sesión de Supabase para vincular el negocio.')
+  const member = await supabase.from('negocio_miembros').upsert({
+    user_id: userId,
+    negocio_id: negocioId,
+    email: email.trim().toLowerCase(),
+  })
+  if (member.error && member.error.code !== 'PGRST205' && member.error.code !== '42P01' && !/could not find the table/i.test(member.error.message)) {
+    const rpc = await supabase.rpc('register_negocio_member', { negocio: negocioId, correo: email.trim().toLowerCase() })
+    if (rpc.error && rpc.error.code !== 'PGRST202' && !/could not find the function/i.test(rpc.error.message)) {
+      throw new Error(member.error.message || rpc.error.message)
+    }
+  }
 }
 
 export async function signOutCloud(): Promise<void> {
