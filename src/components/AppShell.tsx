@@ -44,9 +44,11 @@ import { useOnline } from '../hooks/useOnline'
 import { commandForKey, dispatchCommand, keyCombo, macroSettings, queueCommand, shortcutFor } from '../lib/macros'
 import { applyPalette, applyTheme } from '../lib/palette'
 import { installPrintLayout } from '../lib/printer'
+import { hasCloudSession } from '../lib/cloudAuth'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { Permission } from '../types'
 import { AccountTabs, type AccountTab } from './AccountTabs'
+import { CloudAuthDialog } from './CloudAuthDialog'
 import { UserAvatar } from './ProfilePanel'
 import { StockAlertBar, StockBell } from './StockStatus'
 import { useStockAlerts } from '../hooks/useStockAlerts'
@@ -125,6 +127,7 @@ export function AppShell() {
   const shift = useLiveQuery(() => getOpenShift())
   const [syncMessage, setSyncMessage] = useState('')
   const [syncing, setSyncing] = useState(false)
+  const [cloudAuthOpen, setCloudAuthOpen] = useState(false)
   const [exitNotice, setExitNotice] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
@@ -236,6 +239,11 @@ export function AppShell() {
   }, [navigate, session, macrosOn, macroConfig, posMode])
 
   async function handleSync() {
+    if (!(await hasCloudSession())) {
+      setCloudAuthOpen(true)
+      setSyncMessage('La sincronización en la nube pide una sesión de Supabase.')
+      return
+    }
     setSyncing(true)
     const result = await syncPending()
     setSyncMessage(result.message)
@@ -437,6 +445,16 @@ export function AppShell() {
             </button>
           </div>
         </div>
+      ) : null}
+
+      {cloudAuthOpen ? (
+        <CloudAuthDialog
+          onClose={() => setCloudAuthOpen(false)}
+          onConnected={() => {
+            setCloudAuthOpen(false)
+            void handleSync()
+          }}
+        />
       ) : null}
 
       {menuOpen ? (

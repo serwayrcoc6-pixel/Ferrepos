@@ -11,6 +11,7 @@ import { formatBytes } from '../lib/image'
 import { isSupabaseConfigured } from '../lib/supabase'
 import { IDLE_OPTIONS, intervalLabel, SYNC_INTERVALS, syncSchedule } from '../lib/syncSchedule'
 import type { AppSettings, BackupRecord, BackupUnit, SyncMode, SyncSchedule } from '../types'
+import { CloudAuthForm } from './CloudAuthForm'
 import { Switch } from './Switch'
 
 export function BackupPanel({ settings, onChange }: { settings: AppSettings; onChange: (partial: Partial<AppSettings>) => void }) {
@@ -101,6 +102,8 @@ export function BackupPanel({ settings, onChange }: { settings: AppSettings; onC
           </button>
         </article>
       </div>
+
+      <CloudAuthForm />
 
       <div className="grid gap-2">
         <Switch label="Respaldo silencioso en IndexedDB" help="Guarda una copia local en segundo plano al registrar ventas, compras o productos, sin detener el cobro." checked={settings.backupContinuous} onChange={(backupContinuous) => onChange({ backupContinuous })} />

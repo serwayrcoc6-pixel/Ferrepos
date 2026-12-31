@@ -30,7 +30,7 @@ Punto de venta e inventario para ferretería. Abre al instante sin internet: el 
 - Diseño de PDF en vivo, desde Administración, para ventas, cotizaciones y compras, con cinco plantillas (Moderno, Clásico, Minimalista, Ejecutivo y Tarjetas), colores, tipografía y márgenes.
 - Apariencia con paletas claras y oscuras y modo automático día/noche.
 - Impuestos activables, con la opción de cobrarlos solo a clientes con RUC/NIT/RFC.
-- Respaldo y Sincronización en Administración: respaldo silencioso en segundo plano tras ventas, compras y productos, subida a Supabase por intervalo o cuando la caja está inactiva, puntos de restauración y aviso antes de cerrar.
+- Respaldo y Sincronización en Administración: inicio de sesión de Supabase Auth para conectar o desconectar la nube, respaldo silencioso en segundo plano tras ventas, compras y productos, subida a Supabase por intervalo o cuando la caja está inactiva, puntos de restauración y aviso antes de cerrar.
 - Módulos de devoluciones y garantías, entrega de material por partes y conversión de cotizaciones a venta.
 - Punto de venta con tarjetas compactas, barra de categorías, promociones resaltadas y seis estilos de carrito: lateral clásico, pantalla dividida ancha, vista rápida con teclado numérico, Mostrador Ferretero, Pantalla Táctil Grande y Modo Teclado Rápido. Las herramientas avanzadas (calculadora, carritos en espera, envíos y más vendidos) se activan en Configuración.
 - Crédito / Fiado solo en Administración: límite de crédito global, plazos, interés opcional y roles que pueden vender fiado. En el Punto de Venta se muestra el límite disponible y se puede cobrar crédito total o pago inicial más resto fiado.
@@ -105,7 +105,7 @@ VITE_SUPABASE_URL=
 VITE_SUPABASE_ANON_KEY=
 ```
 
-Sin esas variables, FerrePOS sigue operando en modo local. El botón **Sincronizar** solo envía la cola cuando hay conexión, credenciales y una sesión autenticada de Supabase. Los PIN de los usuarios no se suben: el acceso sigue comprobándose en el dispositivo.
+Sin esas variables, FerrePOS sigue operando en modo local. En Administración → Respaldo y Sincronización, y al pulsar **Sincronizar** sin sesión de nube, aparece el formulario para conectar con correo y contraseña de Supabase Auth. El botón **Sincronizar** solo envía la cola cuando hay conexión, credenciales y una sesión autenticada de Supabase. Los PIN de los usuarios no se suben: el acceso sigue comprobándose en el dispositivo.
 
 Las políticas del SQL niegan el acceso anónimo. Además, cada cuenta de Supabase solo sincroniza si su identificador está en `sync_members`. El dueño del proyecto agrega ese usuario con `insert into public.sync_members (user_id) values ('UUID-DEL-USUARIO');`.
 
