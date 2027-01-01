@@ -811,6 +811,8 @@ export interface AppUser {
   needsLocalPin?: boolean
   passwordSalt?: string
   passwordHash?: string
+  tempPassword?: string
+  accessPin?: string
   debeCambiarPassword?: boolean
   deviceReady?: boolean
   role: UserRole

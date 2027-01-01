@@ -141,9 +141,12 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     ?? await db.users.where('username').equals(username).first()
   const role = text(row.role) === 'admin' ? 'admin' : 'employee'
   const extra = extraDataOf(row)
-  const remotePinHash = text(row.pin_hash)
+  const remotePinHash = text(row.pin_hash) || text(extra.pin_hash)
   const remotePinSalt = text(row.pin_salt) || text(extra.pin_salt)
   const remotePinLength = num(row.pin_length) || num(extra.pin_length)
+  const remoteTempPassword = text(extra.temp_password)
+  const remoteAccessPin = text(extra.access_pin)
+  const debeCambiarPassword = Boolean(row.debe_cambiar_password)
   const record: AppUser = {
     name: text(row.name) || username,
     username,
@@ -151,7 +154,9 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     pinHash: remotePinHash || existing?.pinHash || '',
     pinLength: existing?.pinLength ?? (remotePinLength === 6 ? 6 : remotePinLength === 4 ? 4 : undefined),
     needsLocalPin: !(existing?.pinHash || remotePinHash),
-    debeCambiarPassword: Boolean(row.debe_cambiar_password),
+    debeCambiarPassword,
+    tempPassword: debeCambiarPassword ? (remoteTempPassword || existing?.tempPassword) : undefined,
+    accessPin: remoteAccessPin || existing?.accessPin,
     deviceReady: existing?.deviceReady ?? false,
     role,
     roleId: row.role_id == null ? undefined : num(row.role_id),

@@ -52,6 +52,7 @@ export function UsersPage() {
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState(false)
   const [resetPassword, setResetPassword] = useState('')
+  const [showPin, setShowPin] = useState(false)
   const [customize, setCustomize] = useState(true)
   const [roleOpen, setRoleOpen] = useState(false)
 
@@ -80,6 +81,7 @@ export function UsersPage() {
     setResetPin('')
     setShownPin('')
     setResetPassword('')
+    setShowPin(false)
     setCopied(false)
     setError('')
   }
@@ -103,8 +105,9 @@ export function UsersPage() {
       active: user.active,
     })
     setResetPin('')
-    setShownPin('')
-    setResetPassword('')
+    setResetPassword(user.debeCambiarPassword ? (user.tempPassword ?? '') : '')
+    setShownPin(user.accessPin ?? '')
+    setShowPin(false)
     setCopied(false)
     setError('')
     setNotice('')
@@ -135,9 +138,18 @@ export function UsersPage() {
         active: form.active,
       })
       const createdPassword = form.password
+      const createdPin = form.pin
       const createdEmail = form.email
-      startCreate()
-      setNotice(editing ? 'Usuario actualizado.' : `Empleado creado. Contraseña temporal: ${createdPassword}. Cópiala o envíala a ${createdEmail}.`)
+      if (editing?.id) {
+        const saved = await db.users.get(editing.id)
+        if (saved) startEdit(saved)
+        setNotice('Usuario actualizado.')
+      } else {
+        const created = await db.users.where('username').equals(form.username.trim().toLowerCase()).first()
+        if (created) startEdit(created)
+        else startCreate()
+        setNotice(`Empleado creado. Contraseña temporal: ${createdPassword}. PIN: ${createdPin}. Cópialos o envíalos a ${createdEmail}.`)
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar el usuario.')
     }
@@ -152,9 +164,12 @@ export function UsersPage() {
     }
     try {
       await resetUserPin(editing.id, resetPin)
+      const saved = await db.users.get(editing.id)
+      if (saved) startEdit(saved)
       setShownPin(resetPin)
+      setShowPin(true)
       setResetPin('')
-      setNotice('PIN restablecido. Anótalo ahora: después ya no se puede ver.')
+      setNotice('PIN restablecido. Ya puedes verlo y copiarlo en esta ficha.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo restablecer el PIN.')
     }
@@ -176,6 +191,8 @@ export function UsersPage() {
     setError('')
     try {
       const result = await resetUserPassword(editing.id)
+      const saved = await db.users.get(editing.id)
+      if (saved) startEdit(saved)
       setResetPassword(result.password)
       await copyPassword(result.password)
       setNotice(result.emailed
@@ -282,6 +299,32 @@ export function UsersPage() {
                 </div>
               </div>
             ) : null}
+            {editing ? (
+              <div className="grid gap-2 rounded-2xl bg-white/5 p-3">
+                <p className="text-sm font-medium">PIN del empleado</p>
+                {editing.debeCambiarPassword && (resetPassword || editing.tempPassword) ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm text-cyan-200">Contraseña temporal activa: {resetPassword || editing.tempPassword}</p>
+                    <button type="button" onClick={() => void copyPassword(resetPassword || editing.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
+                  </div>
+                ) : editing.debeCambiarPassword ? (
+                  <p className="text-xs text-slate-400">Hay una contraseña temporal activa. Restablécela para verla y copiarla otra vez.</p>
+                ) : (
+                  <p className="text-xs text-slate-400">Este empleado ya creó su contraseña personal.</p>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm text-cyan-200">PIN: {shownPin || editing.accessPin ? (showPin ? (shownPin || editing.accessPin) : '••••') : 'No disponible'}</p>
+                  {shownPin || editing.accessPin ? (
+                    <>
+                      <button type="button" onClick={() => setShowPin((open) => !open)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{showPin ? 'Ocultar' : 'Mostrar'}</button>
+                      <button type="button" onClick={() => void copyPassword(shownPin || editing.accessPin || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">Copiar PIN</button>
+                    </>
+                  ) : (
+                    <p className="text-xs text-slate-400">El PIN anterior no se guardó en claro. Restablécelo para verlo aquí.</p>
+                  )}
+                </div>
+              </div>
+            ) : null}
             <input disabled={locked} value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder={editing ? 'Nuevo PIN de 4 o 6 dígitos (opcional)' : 'PIN de acceso rápido (4 o 6 dígitos)'} inputMode="numeric" />
             <p className="text-xs text-slate-400">El PIN puede tener exactamente 4 dígitos o exactamente 6 dígitos.</p>
             <div className="grid gap-3 rounded-2xl bg-white/5 p-3">
@@ -380,10 +423,10 @@ export function UsersPage() {
                 <p className="text-sm font-medium">Restablecer contraseña</p>
                 <p className="mt-1 text-xs text-slate-400">Si el empleado olvidó su contraseña, genera una temporal. Deberá cambiarla al entrar.</p>
                 <button type="button" onClick={() => void handleResetPassword()} className="mt-2 rounded-2xl bg-white/10 px-3 py-2 text-sm">Restablecer contraseña (Generar nueva temporal)</button>
-                {resetPassword ? (
+                {resetPassword || editing.tempPassword ? (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <p className="text-sm text-cyan-200">Contraseña temporal: {resetPassword}</p>
-                    <button type="button" onClick={() => void copyPassword(resetPassword)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
+                    <p className="text-sm text-cyan-200">Contraseña temporal: {resetPassword || editing.tempPassword}</p>
+                    <button type="button" onClick={() => void copyPassword(resetPassword || editing.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
                     <a
                       href={editing.email ? `mailto:${encodeURIComponent(editing.email)}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${editing.username}\nContraseña temporal: ${resetPassword}\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`)}` : undefined}
                       className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${editing.email ? '' : 'pointer-events-none opacity-40'}`}
@@ -397,12 +440,12 @@ export function UsersPage() {
             {editing && !editing.primaryAdmin && editing.id !== primaryId && session.admin ? (
               <div className="rounded-2xl bg-white/5 p-3">
                 <p className="text-sm font-medium">Restablecer PIN</p>
-                <p className="mt-1 text-xs text-slate-400">El PIN guardado no se puede leer porque queda protegido. Si el empleado lo olvidó, asigna uno nuevo; el PIN nuevo se muestra una sola vez.</p>
+                <p className="mt-1 text-xs text-slate-400">Si el empleado olvidó el PIN, asigna uno nuevo. El valor actualizado queda visible en esta ficha, con opción de ocultarlo.</p>
                 <div className="mt-2 flex gap-2">
                   <input value={resetPin} onChange={(event) => setResetPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="field" placeholder="PIN de 4 o 6 dígitos" inputMode="numeric" />
                   <button type="button" onClick={() => void handleReset()} className="shrink-0 rounded-2xl bg-white/10 px-3 text-sm">Restablecer</button>
                 </div>
-                {shownPin ? <p className="mt-2 text-sm text-cyan-200">PIN nuevo: {shownPin}</p> : null}
+                {shownPin || editing.accessPin ? <p className="mt-2 text-sm text-cyan-200">PIN actual: {showPin ? (shownPin || editing.accessPin) : '••••'}</p> : null}
               </div>
             ) : null}
             {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}

@@ -1,10 +1,10 @@
 {
-  "version": "0.1.43",
-  "appVersion": "0043",
+  "version": "0.1.44",
+  "appVersion": "0044",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "El login de empleado ya calcula el hash PBKDF2 sin el operador bytea # bytea, con XOR byte a byte compatible con Supabase.",
-    "El aviso amarillo de la nube solo aparece cuando hay ventas, compras, gastos, cotizaciones, inventario o configuración guardada pendientes de subir o bajar.",
-    "El indicador amarillo queda compacto, con el texto Pendiente, del mismo tamaño que el aviso verde En línea."
+    "El login de empleado acepta correo o usuario sin distinguir mayúsculas ni espacios, y ahora indica si falló el usuario, la contraseña o el PIN.",
+    "Al restablecer el PIN, el nuevo valor se sincroniza a la nube para que el empleado pueda entrar en otro dispositivo.",
+    "En Usuarios y permisos, la ficha muestra la contraseña temporal con botón copiar y el PIN con opción de ocultar o mostrar."
   ]
 }

@@ -206,7 +206,12 @@ export async function findLocalUserByLogin(login: string): Promise<AppUser | und
   const clean = login.trim().toLowerCase()
   if (!clean) return undefined
   if (clean.includes('@')) return findLocalUserByEmail(clean)
-  return db.users.where('username').equals(clean).first()
+  const compact = clean.replace(/\s+/g, '')
+  const users = await db.users.filter((user) => {
+    const username = (user.username ?? '').trim().toLowerCase()
+    return username === clean || username.replace(/\s+/g, '') === compact
+  }).toArray()
+  return users.sort((a, b) => Number(Boolean(b.primaryAdmin)) - Number(Boolean(a.primaryAdmin)))[0]
 }
 
 export async function prepareCloudAccess(email: string): Promise<{ email: string; user?: AppUser; needsPinSetup: boolean }> {
@@ -393,6 +398,7 @@ export async function saveUser(input: ContactInfo & {
       next.pinSalt = newSalt()
       next.pinHash = await hashPin(pin, next.pinSalt)
       next.pinLength = pin.length === 6 ? 6 : 4
+      next.accessPin = pin
     }
     if (current.role === 'admin' && (input.role !== 'admin' || !input.active)) {
       const admins = await db.users.filter((user) => user.role === 'admin' && user.active).count()
@@ -424,8 +430,10 @@ export async function saveUser(input: ContactInfo & {
     pinSalt,
     pinHash: await hashPin(pin, pinSalt),
     pinLength: pin.length === 6 ? 6 : 4,
+    accessPin: pin,
     passwordSalt,
     passwordHash: await hashPin(password, passwordSalt),
+    tempPassword: password,
     debeCambiarPassword: true,
     deviceReady: false,
     negocioId,
@@ -451,7 +459,7 @@ export async function saveUser(input: ContactInfo & {
 export async function loginWithPasswordAndPin(input: { login: string; password: string; pin: string }): Promise<AppUser> {
   assertLoginOpen()
   const login = input.login.trim()
-  const password = input.password
+  const password = input.password.trim()
   const pin = cleanAccessPin(input.pin)
   if (!login || !password) throw new Error('Escribe tu usuario o correo, la contraseña y el PIN.')
   let local = await findLocalUserByLogin(login)
@@ -463,9 +471,7 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
       try {
         email = await signInCloud(login, password, local?.email)
         profile = await fetchLoginProfile(email, login)
-      } catch (cloudError) {
-        const message = cloudError instanceof Error ? cloudError.message : ''
-        if (!/invalid login credentials|invalid_credentials|email not confirmed/i.test(message) && local?.passwordHash) throw cloudError
+      } catch {
         profile = await connectEmployeeCloud(login, password, pin)
         email = (typeof profile.email === 'string' && profile.email) || local?.email || login
       }
@@ -491,6 +497,25 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
         throw new Error(`La cuenta entró a la nube, pero no se pudieron descargar los datos del negocio: ${formatSyncError(error)}`)
       }
       local = (await findLocalUserByEmail(email)) ?? (await findLocalUserByLogin(login)) ?? local
+      if (local?.id && profile) {
+        const extra = profile.extra_data && typeof profile.extra_data === 'object' && !Array.isArray(profile.extra_data)
+          ? profile.extra_data as Record<string, unknown>
+          : {}
+        const patch: Partial<AppUser> = {}
+        const pinHash = (typeof profile.pin_hash === 'string' && profile.pin_hash) || (typeof extra.pin_hash === 'string' ? extra.pin_hash : '')
+        const pinSalt = (typeof profile.pin_salt === 'string' && profile.pin_salt) || (typeof extra.pin_salt === 'string' ? extra.pin_salt : '')
+        const passwordHash = (typeof profile.password_hash === 'string' && profile.password_hash) || (typeof extra.password_hash === 'string' ? extra.password_hash : '')
+        const passwordSalt = (typeof profile.password_salt === 'string' && profile.password_salt) || (typeof extra.password_salt === 'string' ? extra.password_salt : '')
+        if (pinHash && !local.pinHash) patch.pinHash = pinHash
+        if (pinSalt && !local.pinSalt) patch.pinSalt = pinSalt
+        if (passwordHash && !local.passwordHash) patch.passwordHash = passwordHash
+        if (passwordSalt && !local.passwordSalt) patch.passwordSalt = passwordSalt
+        if (typeof profile.debe_cambiar_password === 'boolean') patch.debeCambiarPassword = profile.debe_cambiar_password
+        if (Object.keys(patch).length) {
+          await db.users.update(local.id, patch)
+          local = { ...local, ...patch }
+        }
+      }
       if (local?.id && remoteNegocio && local.negocioId !== remoteNegocio) {
         await db.users.update(local.id, { negocioId: remoteNegocio })
         local = { ...local, negocioId: remoteNegocio }
@@ -508,7 +533,12 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
   if (!local?.active || !local.id) {
     throw new Error(cloudOk ? 'La cuenta entró a la nube, pero no se pudo descargar el perfil de este negocio. Actualiza el esquema de Supabase e inténtalo de nuevo.' : 'Usuario, contraseña o PIN incorrecto.')
   }
-  if (!local.pinHash || !(await verifyPin(pin.trim(), local.pinSalt, local.pinHash))) rejectLogin('Usuario, contraseña o PIN incorrecto.')
+  if (!local.passwordHash || !(await verifyPin(password, local.passwordSalt ?? '', local.passwordHash))) {
+    rejectLogin(cloudOk ? 'La contraseña no coincide. Si es temporal, cópiala de nuevo desde Usuarios y permisos.' : 'Usuario, contraseña o PIN incorrecto.')
+  }
+  if (!local.pinHash || !(await verifyPin(pin.trim(), local.pinSalt, local.pinHash))) {
+    rejectLogin('El PIN no coincide. Pide al administrador que lo restablezca en Usuarios y permisos.')
+  }
   if (!local.passwordHash) {
     const passwordSalt = newSalt()
     const passwordHash = await hashPin(password, passwordSalt)
@@ -535,9 +565,13 @@ export async function completePasswordChange(userId: number, password: string, c
     }
   }
   const passwordSalt = newSalt()
-  await db.users.update(user.id, {
+  const current = await db.users.get(user.id)
+  if (!current) throw new Error('Tu usuario ya no existe.')
+  await db.users.put({
+    ...current,
     passwordSalt,
     passwordHash: await hashPin(clean, passwordSalt),
+    tempPassword: undefined,
     debeCambiarPassword: false,
     deviceReady: true,
     syncStatus: 'pending',
@@ -578,8 +612,10 @@ export async function updateOwnProfile(input: { name: string; currentPin: string
     next.pinSalt = newSalt()
     next.pinHash = await hashPin(pin, next.pinSalt)
     next.pinLength = pin.length === 6 ? 6 : 4
+    next.accessPin = pin
   }
   await db.users.update(current.id, next)
+  if (input.newPin?.trim()) await enqueueSync('users', current.id, 'upsert')
 }
 
 export async function updateOwnPreferences(input: { photo?: StoredImage | null; theme?: ThemeMode | null; contact?: ContactInfo; name?: string; idleLockMinutes?: IdleLockMinutes }): Promise<void> {
@@ -610,6 +646,7 @@ export async function resetUserPassword(id: number): Promise<{ password: string;
   await db.users.update(current.id, {
     passwordSalt,
     passwordHash: await hashPin(password, passwordSalt),
+    tempPassword: password,
     debeCambiarPassword: true,
     deviceReady: false,
     syncStatus: 'pending',
@@ -636,9 +673,11 @@ export async function recoverPasswordWithCode(input: { login: string; code: stri
   if (!local?.id) throw new Error('No encontramos esa cuenta en este dispositivo.')
   const clean = cleanPassword(input.password, input.confirm)
   const passwordSalt = newSalt()
-  await db.users.update(local.id, {
+  await db.users.put({
+    ...local,
     passwordSalt,
     passwordHash: await hashPin(clean, passwordSalt),
+    tempPassword: undefined,
     debeCambiarPassword: false,
     syncStatus: 'pending',
     pendienteSincronizar: true,
@@ -654,7 +693,15 @@ export async function resetUserPin(id: number, newPin: string): Promise<void> {
   }
   const pin = cleanAccessPin(newPin)
   const pinSalt = newSalt()
-  await db.users.update(current.id, { pinSalt, pinHash: await hashPin(pin, pinSalt), pinLength: pin.length === 6 ? 6 : 4 })
+  await db.users.update(current.id, {
+    pinSalt,
+    pinHash: await hashPin(pin, pinSalt),
+    pinLength: pin.length === 6 ? 6 : 4,
+    accessPin: pin,
+    syncStatus: 'pending',
+    pendienteSincronizar: true,
+  })
+  await enqueueSync('users', current.id, 'upsert')
 }
 
 export async function saveRole(input: { id?: number; name: string; permissions: Permission[] }): Promise<number> {

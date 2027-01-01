@@ -117,6 +117,8 @@ function userPayload(user: AppUser, extras: Record<string, unknown> = {}) {
       pin_length: user.pinLength ?? null,
       password_salt: user.passwordSalt || null,
       password_hash: user.passwordHash || null,
+      temp_password: user.debeCambiarPassword ? (user.tempPassword || null) : null,
+      access_pin: user.accessPin || null,
     },
     ...extras,
   }

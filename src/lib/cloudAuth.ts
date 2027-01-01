@@ -88,7 +88,7 @@ export async function signInCloud(login: string, password: string, localEmail?: 
   const supabase = requireSupabase()
   if (!password) throw new Error('Escribe el usuario o correo y la contraseña.')
   const email = await resolveCloudEmail(login, localEmail)
-  const { data, error } = await supabase.auth.signInWithPassword({ email, password })
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password: password.trim() })
   if (error) throw new Error(error.message || 'No se pudo conectar a la nube.')
   const { clearEmployeeTicket } = await import('./employeeCloud')
   clearEmployeeTicket()
@@ -99,8 +99,8 @@ export async function loginEmployeeProfile(identifier: string, password: string,
   const supabase = requireSupabase()
   const { data, error } = await supabase.rpc('login_employee_profile', {
     p_identifier: identifier.trim(),
-    p_password: password,
-    p_pin: pin,
+    p_password: password.trim(),
+    p_pin: pin.trim(),
   })
   if (error) throw new Error(error.message || 'Usuario, contraseña o PIN incorrecto.')
   const profile = typeof data === 'string' ? JSON.parse(data) as unknown : data

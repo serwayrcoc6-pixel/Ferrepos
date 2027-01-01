@@ -92,7 +92,7 @@ export function LoginPage() {
   async function handleLogin(event: FormEvent) {
     event.preventDefault()
     await run(async () => {
-      const user = await loginPasswordPin(login)
+      const user = await loginPasswordPin({ ...login, login: login.login.trim(), password: login.password.trim() })
       setLogin((current) => ({ ...current, password: '', pin: '' }))
       if (user.debeCambiarPassword) {
         setPending(user)

@@ -1476,37 +1476,46 @@ declare
   pin_salt text;
   pin_hash text;
 begin
-  if trim(coalesce(p_identifier, '')) = '' or coalesce(p_password, '') = '' or coalesce(p_pin, '') = '' then
-    raise exception 'Usuario, contraseña o PIN incorrecto.';
+  if trim(coalesce(p_identifier, '')) = '' or trim(coalesce(p_password, '')) = '' or trim(coalesce(p_pin, '')) = '' then
+    raise exception 'Escribe tu usuario o correo, la contraseña y el PIN.';
   end if;
   select * into profile
   from public.users
   where active is not false
     and (
-      lower(username) = lower(trim(p_identifier))
-      or (email is not null and lower(email) = lower(trim(p_identifier)))
+      lower(trim(username)) = lower(trim(p_identifier))
+      or lower(replace(username, ' ', '')) = lower(replace(trim(p_identifier), ' ', ''))
+      or (email is not null and lower(trim(email)) = lower(trim(p_identifier)))
     )
   order by primary_admin desc
   limit 1;
   if profile.id is null then
-    raise exception 'Usuario, contraseña o PIN incorrecto.';
+    raise exception 'No encontramos ese usuario o correo.';
   end if;
-  password_salt := coalesce(profile.password_salt, profile.extra_data ->> 'password_salt', '');
-  password_hash := coalesce(profile.password_hash, profile.extra_data ->> 'password_hash', '');
-  pin_salt := coalesce(profile.pin_salt, profile.extra_data ->> 'pin_salt', '');
-  pin_hash := coalesce(profile.pin_hash, profile.extra_data ->> 'pin_hash', '');
-  if not public.ferrepos_verify_secret(p_password, password_salt, password_hash) then
-    raise exception 'Usuario, contraseña o PIN incorrecto.';
+  password_salt := coalesce(nullif(profile.password_salt, ''), nullif(profile.extra_data ->> 'password_salt', ''), '');
+  password_hash := coalesce(nullif(profile.password_hash, ''), nullif(profile.extra_data ->> 'password_hash', ''), '');
+  pin_salt := coalesce(nullif(profile.pin_salt, ''), nullif(profile.extra_data ->> 'pin_salt', ''), '');
+  pin_hash := coalesce(nullif(profile.pin_hash, ''), nullif(profile.extra_data ->> 'pin_hash', ''), '');
+  if password_hash = '' then
+    raise exception 'Este usuario no tiene contraseña guardada en la nube. Sincroniza desde el equipo del administrador.';
   end if;
-  if not public.ferrepos_verify_secret(p_pin, pin_salt, pin_hash) then
-    raise exception 'Usuario, contraseña o PIN incorrecto.';
+  if pin_hash = '' then
+    raise exception 'Este usuario no tiene PIN guardado en la nube. Sincroniza desde el equipo del administrador.';
+  end if;
+  if not public.ferrepos_verify_secret(trim(p_password), password_salt, password_hash) then
+    raise exception 'La contraseña no coincide. Si es temporal, cópiala de nuevo desde Usuarios y permisos.';
+  end if;
+  if not public.ferrepos_verify_secret(trim(p_pin), pin_salt, pin_hash) then
+    raise exception 'El PIN no coincide. Pide al administrador que lo restablezca en Usuarios y permisos.';
   end if;
   assigned := profile.negocio_id;
-  return (to_jsonb(profile) - 'password_hash' - 'password_salt')
+  return (to_jsonb(profile) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt')
     || jsonb_build_object(
       'negocio_id', assigned,
       'password_salt', password_salt,
-      'password_hash', password_hash
+      'password_hash', password_hash,
+      'pin_salt', pin_salt,
+      'pin_hash', pin_hash
     );
 end;
 $$;
