@@ -220,8 +220,16 @@ create table if not exists public.users (
   address text,
   email text,
   email_notifications boolean not null default false,
+  pin_salt text,
+  pin_hash text,
+  pin_length integer,
+  debe_cambiar_password boolean not null default false,
+  negocio_id uuid,
+  pendiente_sincronizar boolean not null default false,
+  extra_data jsonb not null default '{}'::jsonb,
   active boolean not null default true,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 alter table public.users add column if not exists phone text;
 alter table public.users add column if not exists address text;
@@ -1290,6 +1298,38 @@ grant execute on function public.register_negocio_member(uuid, text) to authenti
 grant select, insert, update on table public.negocios to authenticated;
 grant select, insert, update on table public.negocio_miembros to authenticated;
 grant select, insert, update on table public.sync_members to authenticated;
+
+-- Versión 0027: columnas que PostgREST necesita para no devolver PGRST204.
+alter table public.users add column if not exists pin_salt text;
+alter table public.users add column if not exists pin_hash text;
+alter table public.users add column if not exists pin_length integer;
+alter table public.users add column if not exists debe_cambiar_password boolean not null default false;
+alter table public.users add column if not exists extra_data jsonb not null default '{}'::jsonb;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'products', 'sales', 'credits', 'credit_payments', 'customers', 'quotes', 'returns',
+    'users', 'roles', 'partners', 'capital_moves',
+    'payroll_employees', 'payroll_payments', 'leave_requests',
+    'delivery_zones', 'vehicles', 'delivery_pickups',
+    'suppliers', 'purchases', 'supplier_payments', 'shifts', 'cash_movements',
+    'categories', 'warehouses', 'warehouse_stocks', 'stock_moves',
+    'combos', 'warranties', 'campaigns', 'settings'
+  ]
+  loop
+    execute format('alter table public.%I add column if not exists negocio_id uuid', t);
+    execute format('alter table public.%I add column if not exists pendiente_sincronizar boolean not null default false', t);
+    execute format('alter table public.%I add column if not exists updated_at timestamptz not null default now()', t);
+    execute format('alter table public.%I add column if not exists extra_data jsonb not null default ''{}''::jsonb', t);
+  end loop;
+end $$;
+
+alter table public.negocios add column if not exists extra_data jsonb not null default '{}'::jsonb;
+
+notify pgrst, 'reload schema';
 
 -- Después de crear tu usuario en Authentication, autoriza su sincronización:
 -- insert into public.sync_members (user_id) values ('UUID-DEL-USUARIO');

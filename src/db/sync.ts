@@ -2,7 +2,8 @@ import { db } from './database'
 import { assertSignedIn } from '../lib/access'
 import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
-import type { CreditAccount, Product, Sale } from '../types'
+import type { AppUser, CreditAccount, Product, Sale } from '../types'
+import { writeCloudRow } from './cloudWrite'
 
 export interface SyncResult {
   ok: boolean
@@ -42,6 +43,8 @@ function salePayload(sale: Sale) {
     discount_mode: sale.discountMode,
     discount_value: sale.discountValue,
     discount_amount: sale.discountAmount,
+    coupon_code: sale.couponCode ?? null,
+    store_credit_used: sale.storeCreditUsed ?? 0,
     total: sale.total,
     payment_method: sale.paymentMethod,
     amount_paid: sale.amountPaid,
@@ -49,14 +52,65 @@ function salePayload(sale: Sale) {
     customer_name: sale.customerName ?? null,
     customer_phone: sale.customerPhone ?? null,
     customer_id: sale.customerId ?? null,
+    customer_tax_id: sale.customerTaxId ?? null,
     cashier_id: sale.cashierId ?? null,
     cashier_name: sale.cashierName ?? null,
+    warehouse_name: sale.warehouseName ?? null,
     points_redeemed: sale.pointsRedeemed ?? 0,
     points_discount: sale.pointsDiscount ?? 0,
     points_earned: sale.pointsEarned ?? 0,
     tax_rate: sale.taxRate ?? 0,
     tax_mode: sale.taxMode ?? 'additional',
     tax_amount: sale.taxAmount ?? 0,
+    shift_id: sale.shiftId ?? null,
+    quote_id: sale.quoteId ?? null,
+    delivery_mode: sale.deliveryMode ?? null,
+    delivery_fee: sale.deliveryFee ?? null,
+    delivery_status: sale.deliveryStatus ?? null,
+    freight: sale.freight ?? null,
+    credit_plan: sale.creditPlan ?? null,
+    cod: sale.cod ?? null,
+    extra_data: {
+      coupon_id: sale.couponId ?? null,
+      points_balance: sale.pointsBalance ?? null,
+      points_expire_at: sale.pointsExpireAt ?? null,
+      points_valid_days: sale.pointsValidDays ?? null,
+      partial_delivery: sale.partialDelivery ?? null,
+      exchange_rate: sale.exchangeRate ?? null,
+      secondary_currency: sale.secondaryCurrency ?? null,
+      secondary_total: sale.secondaryTotal ?? null,
+      delivery_at: sale.deliveryAt ?? null,
+      delivered_at: sale.deliveredAt ?? null,
+    },
+  }
+}
+
+function userPayload(user: AppUser, extras: Record<string, unknown> = {}) {
+  return {
+    local_id: user.id,
+    name: user.name,
+    username: user.username,
+    role: user.role,
+    role_id: user.roleId ?? null,
+    role_name: user.roleName ?? null,
+    primary_admin: Boolean(user.primaryAdmin),
+    permissions: user.permissions,
+    extra_role_ids: user.extraRoleIds ?? [],
+    active: user.active,
+    created_at: new Date(user.createdAt).toISOString(),
+    phone: user.phone ?? null,
+    address: user.address ?? null,
+    email: user.email ?? null,
+    email_notifications: Boolean(user.emailNotifications),
+    pin_salt: user.pinSalt || null,
+    pin_hash: user.pinHash || null,
+    pin_length: user.pinLength ?? null,
+    debe_cambiar_password: Boolean(user.debeCambiarPassword),
+    extra_data: {
+      pin_salt: user.pinSalt || null,
+      pin_length: user.pinLength ?? null,
+    },
+    ...extras,
   }
 }
 
@@ -84,34 +138,8 @@ export function formatSyncError(error: unknown): string {
   return 'Error de sincronización'
 }
 
-async function withTenant(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const negocioId = await getNegocioId()
-  return negocioId ? { ...payload, negocio_id: negocioId, pendiente_sincronizar: false, updated_at: payload.updated_at ?? new Date().toISOString() } : payload
-}
-
 async function upsertWithExtras(table: string, base: Record<string, unknown>, extras: Record<string, unknown>) {
-  const supabase = getSupabase()!
-  const stamped = await withTenant({ ...base, ...extras })
-  const first = await supabase.from(table).upsert(stamped, { onConflict: 'negocio_id,local_id' })
-  if (!first.error) return first
-  const retry = await supabase.from(table).upsert(stamped, { onConflict: 'local_id' })
-  if (!retry.error) return retry
-  if (first.error.code === 'PGRST204' || first.error.code === '42703' || retry.error.code === 'PGRST204' || retry.error.code === '42703') {
-    const withoutStamp = { ...stamped }
-    delete withoutStamp.updated_at
-    delete withoutStamp.pendiente_sincronizar
-    const third = await supabase.from(table).upsert(withoutStamp, { onConflict: 'negocio_id,local_id' })
-    if (!third.error) return third
-    const fourth = await supabase.from(table).upsert(withoutStamp, { onConflict: 'local_id' })
-    if (!fourth.error) return fourth
-    return fourth.error ? fourth : third
-  }
-  return retry.error ? retry : first
-}
-
-async function patchOptional(table: string, key: string, value: unknown, patch: Record<string, unknown>) {
-  const { error } = await getSupabase()!.from(table).update(patch).eq(key, value)
-  if (error && error.code !== 'PGRST204' && error.code !== '42703') throw error
+  return writeCloudRow(table, { ...base, ...extras })
 }
 
 async function uploadProductPhoto(product: Product): Promise<string | null> {
@@ -151,9 +179,19 @@ async function pushQueueItem(itemId: number): Promise<void> {
       return
     }
     const photoPath = await uploadProductPhoto(product)
-    const { stock: _stock, ...catalogFields } = productPayload(product)
-    const catalog = { ...catalogFields, photo_path: photoPath, unit: product.unit ?? 'Unidad', weight: product.weight ?? null, weight_unit: product.weightUnit ?? null }
-    const base = await withTenant(catalog)
+    const catalog = {
+      ...productPayload(product),
+      photo_path: photoPath,
+      unit: product.unit ?? 'Unidad',
+      size: product.size ?? null,
+      size_group: product.sizeGroup ?? null,
+      pack_size: product.packSize ?? 0,
+      pack_price: product.packPrice ?? 0,
+      pack_label: product.packLabel ?? 'Caja',
+      warranty_days: product.warrantyDays ?? null,
+      weight: product.weight ?? null,
+      weight_unit: product.weightUnit ?? null,
+    }
     const negocioId = await getNegocioId()
     const remote = negocioId
       ? await supabase.from('products').select('id, stock').eq('negocio_id', negocioId).eq('barcode', product.barcode).maybeSingle()
@@ -161,30 +199,22 @@ async function pushQueueItem(itemId: number): Promise<void> {
     const remoteStock = remote.data?.stock == null ? undefined : Number(remote.data.stock)
     const lastStock = product.remoteStock ?? remoteStock
     const delta = lastStock == null ? 0 : product.stock - lastStock
-    const insertPayload = { ...base, stock: product.stock }
-    let result = remote.data
-      ? await supabase.from('products').update({ ...base, updated_at: new Date(product.updatedAt).toISOString() }).eq('id', remote.data.id).select('id, stock').maybeSingle()
-      : await supabase.from('products').upsert(insertPayload, { onConflict: 'negocio_id,barcode' }).select('id, stock').maybeSingle()
-    if (result.error) {
-      result = await supabase.from('products').upsert({ ...base, stock: product.stock, unit: product.unit ?? 'Unidad' }, { onConflict: 'barcode' }).select('id, stock').maybeSingle()
-    }
-    if (result.error && (result.error.code === 'PGRST204' || result.error.code === '42703')) {
-      result = await supabase.from('products').upsert(productPayload(product), { onConflict: 'barcode' }).select('id, stock').maybeSingle()
-    }
-    const { data, error } = result
-    if (error) throw error
+    const written = remote.data
+      ? await writeCloudRow('products', { ...catalog, stock: product.stock, updated_at: new Date(product.updatedAt).toISOString() }, { mode: 'update', match: { id: remote.data.id } })
+      : await writeCloudRow('products', { ...catalog, stock: product.stock }, { onConflict: ['negocio_id,barcode', 'barcode'] })
+    if (written.error) throw written.error
+    const data = written.data
     if (remote.data && delta !== 0) {
       const applied = await supabase.rpc('apply_stock_delta', { p_negocio: negocioId, p_barcode: product.barcode, p_delta: delta })
       if (applied.error && applied.error.code !== 'PGRST202' && !/could not find the function/i.test(applied.error.message)) {
         await supabase.from('products').update({ stock: product.stock }).eq('id', remote.data.id)
       }
     }
-    await patchOptional('products', 'barcode', product.barcode, { size: product.size ?? null, size_group: product.sizeGroup ?? null })
-    const nextRemote = await supabase.from('products').select('stock').eq('id', data?.id ?? remote.data?.id).maybeSingle()
+    const nextRemote = await supabase.from('products').select('stock').eq('id', (typeof data?.id === 'string' ? data.id : undefined) ?? remote.data?.id).maybeSingle()
     await db.products.update(product.id!, {
       syncStatus: 'synced',
       pendienteSincronizar: false,
-      remoteId: data?.id ?? product.remoteId,
+      remoteId: (typeof data?.id === 'string' ? data.id : undefined) ?? product.remoteId,
       remoteStock: nextRemote.data?.stock == null ? product.stock : Number(nextRemote.data.stock),
     })
   }
@@ -195,26 +225,12 @@ async function pushQueueItem(itemId: number): Promise<void> {
       await db.syncQueue.delete(itemId)
       return
     }
-    const base = await withTenant(salePayload(sale))
-    let result = await supabase
-      .from('sales')
-      .upsert({ ...base, credit_plan: sale.creditPlan ?? null, freight: sale.freight ?? null }, { onConflict: 'negocio_id,local_id' })
-      .select('id')
-      .maybeSingle()
-    if (result.error) {
-      result = await supabase.from('sales').upsert({ ...base, credit_plan: sale.creditPlan ?? null, freight: sale.freight ?? null }, { onConflict: 'local_id' }).select('id').maybeSingle()
-    }
-    if (result.error && (result.error.code === 'PGRST204' || result.error.code === '42703')) {
-      result = await supabase.from('sales').upsert(salePayload(sale), { onConflict: 'local_id' }).select('id').maybeSingle()
-    }
-    const { data, error } = result
-    if (error) throw error
-    if (sale.cod) await patchOptional('sales', 'local_id', sale.id, { cod: sale.cod })
-    if (sale.deliveryStatus) await patchOptional('sales', 'local_id', sale.id, { delivery_status: sale.deliveryStatus })
+    const written = await writeCloudRow('sales', salePayload(sale))
+    if (written.error) throw written.error
     await db.sales.update(sale.id!, {
       syncStatus: 'synced',
       pendienteSincronizar: false,
-      remoteId: data?.id ?? sale.remoteId,
+      remoteId: typeof written.data?.id === 'string' ? written.data.id : sale.remoteId,
     })
   }
 
@@ -222,37 +238,21 @@ async function pushQueueItem(itemId: number): Promise<void> {
     users: async () => {
       const user = await db.users.get(item.localId)
       if (!user) return
-      const { error } = await upsertWithExtras('users', {
-        local_id: user.id,
-        name: user.name,
-        username: user.username,
-        role: user.role,
-        permissions: user.permissions,
-        active: user.active,
-        created_at: new Date(user.createdAt).toISOString(),
-      }, {
-        phone: user.phone ?? null,
-        address: user.address ?? null,
-        email: user.email ?? null,
-        email_notifications: Boolean(user.emailNotifications),
-        pin_salt: user.pinSalt || null,
-        pin_hash: user.pinHash || null,
-        pin_length: user.pinLength ?? null,
-        debe_cambiar_password: Boolean(user.debeCambiarPassword),
-      })
+      const { error } = await upsertWithExtras('users', userPayload(user), {})
       if (error) throw error
       await db.users.update(user.id!, { syncStatus: 'synced', pendienteSincronizar: false })
     },
     partners: async () => {
       const partner = await db.partners.get(item.localId)
       if (!partner) return
-      const { error } = await supabase.from('partners').upsert(await withTenant({
+      const { error } = await writeCloudRow('partners', {
         local_id: partner.id,
         name: partner.name,
         percent: partner.percent,
+        reinvest: Boolean(partner.reinvest),
         active: partner.active,
         updated_at: new Date(partner.updatedAt).toISOString(),
-      }), { onConflict: 'local_id' })
+      })
       if (error) throw error
       await db.partners.update(partner.id!, { syncStatus: 'synced' })
     },
@@ -267,7 +267,7 @@ async function pushQueueItem(itemId: number): Promise<void> {
         tax_id: customer.taxId ?? null,
         points: customer.points,
         updated_at: new Date(customer.updatedAt).toISOString(),
-      }, { address: customer.address ?? null, credit_terms: customer.creditTerms ?? null, credit_limit: customer.creditLimit ?? null })
+      }, { address: customer.address ?? null, credit_terms: customer.creditTerms ?? null, credit_limit: customer.creditLimit ?? null, points_expire_at: customer.pointsExpireAt ?? null, store_credit: customer.storeCredit ?? 0 })
       if (error) throw error
       await db.customers.update(customer.id!, { syncStatus: 'synced', pendienteSincronizar: false })
     },
@@ -278,48 +278,61 @@ async function pushQueueItem(itemId: number): Promise<void> {
         local_id: quote.id,
         customer_id: quote.customerId ?? null,
         customer_name: quote.customerName,
+        customer_phone: quote.customerPhone ?? null,
+        customer_address: quote.customerAddress ?? null,
+        customer_tax_id: quote.customerTaxId ?? null,
+        seller_name: quote.sellerName ?? null,
         created_at: new Date(quote.createdAt).toISOString(),
         items: quote.items,
         subtotal: quote.subtotal,
+        discount_amount: quote.discountAmount,
         tax_amount: quote.taxAmount,
         total: quote.total,
         status: quote.status,
         sale_id: quote.saleId ?? null,
         note: quote.note ?? null,
-      }, {
         delivery_mode: quote.deliveryMode ?? null,
         delivery_fee: quote.deliveryFee ?? null,
         show_tax_in_pdf: quote.showTaxInPdf !== false,
         tax_rate: quote.taxRate ?? null,
         tax_mode: quote.taxMode ?? null,
         freight: quote.freight ?? null,
-      })
+        cod: Boolean(quote.cod),
+      }, {})
       if (error) throw error
-      if (quote.cod) await patchOptional('quotes', 'local_id', quote.id, { cod: true })
       await db.quotes.update(quote.id!, { syncStatus: 'synced' })
     },
     returns: async () => {
       const itemReturn = await db.returns.get(item.localId)
       if (!itemReturn) return
-      const { error } = await supabase.from('returns').upsert(await withTenant({
+      const { error } = await writeCloudRow('returns', {
         local_id: itemReturn.id,
         sale_id: itemReturn.saleId,
         shift_id: itemReturn.shiftId ?? null,
         cashier_name: itemReturn.cashierName ?? null,
         customer_name: itemReturn.customerName ?? null,
+        customer_id: itemReturn.customerId ?? null,
         items: itemReturn.items,
         total: itemReturn.total,
         refund_method: itemReturn.refundMethod,
         reason: itemReturn.reason ?? null,
+        condition: itemReturn.condition ?? null,
+        destination: itemReturn.destination ?? null,
         created_at: new Date(itemReturn.createdAt).toISOString(),
-      }), { onConflict: 'local_id' })
+        extra_data: {
+          credit_kind: itemReturn.creditKind ?? null,
+          refund_points: itemReturn.refundPoints ?? null,
+          debt_applied: itemReturn.debtApplied ?? null,
+          store_credit_added: itemReturn.storeCreditAdded ?? null,
+        },
+      })
       if (error) throw error
       await db.returns.update(itemReturn.id!, { syncStatus: 'synced' })
     },
     creditPayments: async () => {
       const payment = await db.creditPayments.get(item.localId)
       if (!payment) return
-      const { error } = await supabase.from('credit_payments').upsert(await withTenant({
+      const { error } = await writeCloudRow('credit_payments', {
         local_id: payment.id,
         customer_id: payment.customerId ?? null,
         customer_name: payment.customerName,
@@ -327,8 +340,11 @@ async function pushQueueItem(itemId: number): Promise<void> {
         note: payment.note ?? null,
         shift_id: payment.shiftId ?? null,
         payment_method: payment.paymentMethod ?? 'cash',
+        balance_before: payment.balanceBefore ?? null,
+        balance_after: payment.balanceAfter ?? null,
+        cashier_name: payment.cashierName ?? null,
         created_at: new Date(payment.createdAt).toISOString(),
-      }), { onConflict: 'local_id' })
+      })
       if (error) throw error
       await db.creditPayments.update(payment.id!, { syncStatus: 'synced' })
     },
@@ -344,25 +360,33 @@ async function pushQueueItem(itemId: number): Promise<void> {
       await db.syncQueue.delete(itemId)
       return
     }
-    let creditResult = await supabase
-      .from('credits')
-      .upsert(await withTenant(creditPayload(credit)), { onConflict: 'negocio_id,customer_name' })
-      .select('id')
-      .maybeSingle()
-    if (creditResult.error) {
-      creditResult = await supabase
-        .from('credits')
-        .upsert(await withTenant(creditPayload(credit)), { onConflict: 'customer_name' })
-        .select('id')
-        .maybeSingle()
-    }
-    const { data, error } = creditResult
-    if (error) throw error
+    const creditResult = await writeCloudRow('credits', creditPayload(credit), { onConflict: ['negocio_id,customer_name', 'customer_name'] })
+    if (creditResult.error) throw creditResult.error
     await db.credits.update(credit.id!, {
       syncStatus: 'synced',
       pendienteSincronizar: false,
-      remoteId: data?.id ?? credit.remoteId,
+      remoteId: typeof creditResult.data?.id === 'string' ? creditResult.data.id : credit.remoteId,
     })
+  }
+
+  if (item.entity === 'suppliers') {
+    const supplier = await db.suppliers.get(item.localId)
+    if (!supplier) {
+      await db.syncQueue.delete(itemId)
+      return
+    }
+    const { error } = await writeCloudRow('suppliers', {
+      local_id: supplier.id,
+      name: supplier.name,
+      phone: supplier.phone ?? null,
+      address: supplier.address ?? null,
+      email: supplier.email ?? null,
+      freight_cost: supplier.freightCost ?? 0,
+      balance: supplier.balance,
+      updated_at: new Date(supplier.updatedAt).toISOString(),
+    })
+    if (error) throw error
+    await db.suppliers.update(supplier.id!, { syncStatus: 'synced' })
   }
 
   await db.syncQueue.delete(itemId)
@@ -448,26 +472,10 @@ export async function pushNewAdminProfile(userId: number): Promise<void> {
   if (!supabase || !isSupabaseConfigured()) return
   const user = await db.users.get(userId)
   if (!user) throw new Error('No se encontró el administrador recién creado.')
-  const { error } = await upsertWithExtras('users', {
-    local_id: user.id,
-    name: user.name,
-    username: user.username,
-    role: user.role,
-    permissions: user.permissions,
-    active: user.active,
-    created_at: new Date(user.createdAt).toISOString(),
-  }, {
-    phone: user.phone ?? null,
-    address: user.address ?? null,
-    email: user.email ?? null,
-    email_notifications: Boolean(user.emailNotifications),
-    pin_salt: user.pinSalt || null,
-    pin_hash: user.pinHash || null,
-    pin_length: user.pinLength ?? null,
-    debe_cambiar_password: Boolean(user.debeCambiarPassword),
-    primary_admin: true,
-  })
+  const { error } = await upsertWithExtras('users', userPayload(user, { primary_admin: true }), {})
   if (error) throw new Error(formatSyncError(error))
+  const { pushStoreSettings } = await import('./cloudPull')
+  await pushStoreSettings().catch(() => undefined)
   await db.users.update(userId, { syncStatus: 'synced', pendienteSincronizar: false })
   const queued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === userId).toArray()
   await db.syncQueue.bulkDelete(queued.map((item) => item.id!).filter(Boolean))

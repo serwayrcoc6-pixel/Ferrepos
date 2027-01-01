@@ -188,7 +188,7 @@ export async function registerNegocioMember(negocioId: string, email: string): P
     user_id: userId,
     negocio_id: negocioId,
     email: email.trim().toLowerCase(),
-  })
+  }, { onConflict: 'user_id' })
   if (member.error && member.error.code !== 'PGRST205' && member.error.code !== '42P01' && !/could not find the table/i.test(member.error.message)) {
     const rpc = await supabase.rpc('register_negocio_member', { negocio: negocioId, correo: email.trim().toLowerCase() })
     if (rpc.error && rpc.error.code !== 'PGRST202' && !/could not find the function/i.test(rpc.error.message)) {

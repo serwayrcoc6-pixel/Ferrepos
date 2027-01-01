@@ -4,6 +4,8 @@ import type { AppSettings, AppUser, CreditAccount, CreditPayment, Customer, Part
 import { ensureCatalog } from './catalog'
 import { db, DEFAULT_SETTINGS, getSettings } from './database'
 import { ensureLocalNegocio, getNegocioId, resolveRemoteNegocio, setNegocioId } from '../lib/negocio'
+import { extraDataOf } from './cloudColumns'
+import { writeCloudRow } from './cloudWrite'
 
 type Row = Record<string, unknown>
 
@@ -67,14 +69,16 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     ?? (localId ? await db.users.get(localId) : undefined)
     ?? await db.users.where('username').equals(username).first()
   const role = text(row.role) === 'admin' ? 'admin' : 'employee'
+  const extra = extraDataOf(row)
   const remotePinHash = text(row.pin_hash)
-  const remotePinSalt = text(row.pin_salt)
+  const remotePinSalt = text(row.pin_salt) || text(extra.pin_salt)
+  const remotePinLength = num(row.pin_length) || num(extra.pin_length)
   const record: AppUser = {
     name: text(row.name) || username,
     username,
     pinSalt: existing?.pinSalt || remotePinSalt,
     pinHash: existing?.pinHash || remotePinHash,
-    pinLength: existing?.pinLength ?? (num(row.pin_length) === 6 ? 6 : num(row.pin_length) === 4 ? 4 : undefined),
+    pinLength: existing?.pinLength ?? (remotePinLength === 6 ? 6 : remotePinLength === 4 ? 4 : undefined),
     needsLocalPin: !(existing?.pinHash || remotePinHash),
     debeCambiarPassword: Boolean(row.debe_cambiar_password),
     deviceReady: existing?.deviceReady ?? false,
@@ -421,7 +425,7 @@ export async function pushStoreSettings(): Promise<void> {
   const settings = await getSettings()
   if (!settings.negocioId && !settings.storeName && !settings.storeAddress && !settings.storePhone) return
   const negocioId = settings.negocioId || (await getNegocioId())
-  await supabase.from('settings').upsert({
+  const written = await writeCloudRow('settings', {
     id: negocioId || 'main',
     negocio_id: negocioId ?? null,
     pendiente_sincronizar: false,
@@ -439,5 +443,11 @@ export async function pushStoreSettings(): Promise<void> {
     tax_rate: settings.taxRate,
     tax_mode: settings.taxMode,
     palette: settings.palette,
-  })
+    extra_data: {
+      ticket_reference: settings.ticketReference || null,
+      tax_only_with_tax_id: settings.taxOnlyWithTaxId,
+      light_palette: settings.lightPalette ?? null,
+    },
+  }, { onConflict: ['id'] })
+  if (written.error) throw written.error
 }
