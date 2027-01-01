@@ -8,6 +8,7 @@ import { extraDataOf } from './cloudColumns'
 import { writeCloudRow } from './cloudWrite'
 import { storedImageToBlob, toStoredImage, type StoredImage } from '../lib/storedImage'
 import { normalizeSettings } from '../lib/settings'
+import { saleWasPurged } from './salesArchive'
 
 type Row = Record<string, unknown>
 
@@ -341,6 +342,7 @@ export async function pullCloudData(): Promise<number> {
       syncStatus: 'synced',
       remoteId: text(row.id) || undefined,
     }
+    if (await saleWasPurged(record.createdAt)) continue
     const byRemote = record.remoteId ? await db.sales.filter((sale) => sale.remoteId === record.remoteId).first() : undefined
     const byLocal = localId ? await db.sales.get(localId) : undefined
     const existing = byRemote ?? (byLocal && byLocal.createdAt === record.createdAt && byLocal.total === record.total ? byLocal : undefined)

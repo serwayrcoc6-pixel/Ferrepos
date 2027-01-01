@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useState } from 'react'
 import { BackupPanel } from '../components/BackupPanel'
+import { SalesArchivePanel } from '../components/SalesArchivePanel'
 import { SystemResetPanel } from '../components/SystemResetPanel'
 import { useSession } from '../context/SessionContext'
 import { getSettings } from '../db/database'
@@ -33,6 +34,7 @@ export function BackupsPage() {
           <BackupPanel settings={settings} onChange={change} />
         </section>
       ) : null}
+      {session.admin ? <SalesArchivePanel /> : null}
       <SystemResetPanel settings={settings} />
     </div>
   )

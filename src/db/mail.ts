@@ -290,6 +290,25 @@ export async function requestMailChallenge(to: string): Promise<MailChallenge> {
   return { nonce, expires: Date.now() + 10 * 60_000, to, signature: '' }
 }
 
+export async function requestArchiveChallenge(to: string, year: number): Promise<MailChallenge> {
+  const settings = await getSettings()
+  const transport = await configuredTransport(settings, false)
+  if (!transport || transport.kind !== 'emailjs') {
+    throw new MailError('Configura EmailJS en Configuración → Correo y Notificaciones para enviar el código de autorización.')
+  }
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0')
+  const nonce = crypto.randomUUID()
+  const store = settings.storeName || 'FerrePOS'
+  await sendEmailJs(transport.emailjs, {
+    to,
+    subject: `Código para vaciar el historial de ventas ${year} · ${store}`,
+    text: `Se solicitó vaciar el historial de ventas del año ${year} en ${store}.\n\nCódigo de autorización: ${code}\n\nEl código vence en 10 minutos. Si no pediste este vaciado, ignora este correo y cambia tu PIN de administrador.`,
+  })
+  localChallenges.clear()
+  localChallenges.set(nonce, { hash: await digest(`${nonce}:${code}`), attempts: 0 })
+  return { nonce, expires: Date.now() + 10 * 60_000, to, signature: '' }
+}
+
 export async function verifyMailChallenge(challenge: MailChallenge, code: string): Promise<void> {
   const transport = await configuredTransport(await getSettings(), false)
   if (!transport) throw new MailError('La configuración de correo cambió. Vuelve a empezar.')

@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { EmailSettingsPanel } from '../components/EmailSettingsPanel'
+import { SalesArchivePanel } from '../components/SalesArchivePanel'
 import { FolioSettingsPanel, type FolioPreview } from '../components/FolioSettingsPanel'
 import { MacroSettingsPanel } from '../components/MacroSettingsPanel'
 import { PrinterWizard } from '../components/PrinterWizard'
@@ -36,6 +37,7 @@ const SECTIONS = [
   { id: 'correo', label: 'Correo y Notificaciones' },
   { id: 'apariencia', label: 'Apariencia' },
   { id: 'modulos', label: 'Módulos' },
+  { id: 'archivo', label: 'Archivo histórico' },
 ] as const
 
 type SectionId = (typeof SECTIONS)[number]['id']
@@ -61,7 +63,10 @@ export function SettingsPage() {
   const session = useSession()
   const settings = useLiveQuery(() => getSettings())
   const [form, setForm] = useState<AppSettings>(DEFAULT_SETTINGS)
-  const [section, setSection] = useState<SectionId>(() => (new URLSearchParams(window.location.search).get('seccion') === 'correo' ? 'correo' : 'negocio'))
+  const [section, setSection] = useState<SectionId>(() => {
+    const requested = new URLSearchParams(window.location.search).get('seccion')
+    return requested === 'correo' || requested === 'archivo' ? requested : 'negocio'
+  })
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
   const previewRef = useRef<HTMLDivElement>(null)
@@ -259,7 +264,7 @@ export function SettingsPage() {
     syncStatus: 'pending',
   }
 
-  const wide = section === 'macros' || section === 'modulos' || section === 'correo'
+  const wide = section === 'macros' || section === 'modulos' || section === 'correo' || section === 'archivo'
 
   return (
     <div className="space-y-5">
@@ -270,7 +275,7 @@ export function SettingsPage() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {SECTIONS.filter((item) => ((item.id !== 'modulos' && item.id !== 'correo') || session.admin) && (item.id !== 'puntos' || form.modules?.loyalty) && (item.id !== 'cotizaciones' || form.modules?.quotes)).map((item) => (
+        {SECTIONS.filter((item) => ((item.id !== 'modulos' && item.id !== 'correo' && item.id !== 'archivo') || session.admin) && (item.id !== 'puntos' || form.modules?.loyalty) && (item.id !== 'cotizaciones' || form.modules?.quotes)).map((item) => (
           <button key={item.id} type="button" onClick={() => setSection(item.id)} className={`rounded-full px-3 py-2 text-sm ${section === item.id ? 'bg-cyan-400 text-slate-950' : 'bg-white/10'}`}>
             {item.label}
           </button>
@@ -557,6 +562,8 @@ export function SettingsPage() {
             </div>
           ) : null}
 
+          {section === 'archivo' && session.admin ? <SalesArchivePanel /> : null}
+
           {section === 'modulos' && session.admin ? (
             <div className="grid gap-4">
               <div>
@@ -574,7 +581,7 @@ export function SettingsPage() {
 
           </fieldset>
           {error ? <p role="alert" className="mt-3 text-sm text-orange-300">{error}</p> : null}
-          {!session.can('adminEdit') || section === 'pos' || section === 'macros' || section === 'correo' || (section === 'modulos' && !dirty) ? null : <button type="button" onClick={() => void handleSave()} className="mt-4 rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-semibold text-slate-950">Guardar configuración</button>}
+          {!session.can('adminEdit') || section === 'pos' || section === 'macros' || section === 'correo' || section === 'archivo' || (section === 'modulos' && !dirty) ? null : <button type="button" onClick={() => void handleSave()} className="mt-4 rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-semibold text-slate-950">Guardar configuración</button>}
           {dirty ? <p className="mt-2 text-sm text-orange-300">Hay cambios sin guardar.</p> : null}
           {saved ? <p role="status" className="mt-2 text-sm text-cyan-200">Configuración guardada en este dispositivo.</p> : null}
         </section>
