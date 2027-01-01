@@ -131,7 +131,7 @@ export function PdfDesigner({ settings, kind, onKind, onChange, onError }: {
           </label>
         </div>
         <div className="flex items-center gap-3">
-          <StoreLogo logo={settings.ticketLogo} name={settings.storeName} className="h-12 w-12 contrast-125 grayscale" fallback />
+          <StoreLogo logo={settings.ticketLogo} name={settings.storeName} className="h-16 w-16" fallback thermal />
           <label className="cursor-pointer rounded-2xl bg-white/10 px-3 py-2 text-sm">
             Logotipo para Ticket Térmico (Blanco y Negro)
             <input type="file" accept="image/*" className="hidden" onChange={(event) => { void handleTicketLogo(event.target.files?.[0]); event.target.value = '' }} />

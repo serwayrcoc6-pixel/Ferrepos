@@ -57,15 +57,15 @@ export async function compressLogo(file: File): Promise<CompressedPhoto> {
 export async function toThermalLogo(file: Blob): Promise<CompressedPhoto> {
   if (file.type && !file.type.startsWith('image/')) throw new Error('El logotipo térmico debe ser una imagen.')
   const bitmap = await createImageBitmap(file)
-  const side = 384
-  const scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height))
-  const width = Math.max(1, Math.round(bitmap.width * scale))
-  const height = Math.max(1, Math.round(bitmap.height * scale))
+  const width = 380
+  const height = Math.max(1, Math.round((bitmap.height / Math.max(1, bitmap.width)) * width))
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('No se pudo preparar el logotipo térmico.')
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
   ctx.fillStyle = '#fff'
   ctx.fillRect(0, 0, width, height)
   ctx.drawImage(bitmap, 0, 0, width, height)

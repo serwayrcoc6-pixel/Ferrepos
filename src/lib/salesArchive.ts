@@ -1,10 +1,13 @@
 import { formatDate, formatTime } from './dates'
 import { saleFolio } from './folio'
 import { roundMoney } from './money'
-import { PAYMENT_LABELS, type AppSettings, type Sale, type SaleReturn } from '../types'
+import { quoteCode } from './quoteShare'
+import { PAYMENT_LABELS, type AppSettings, type CashShift, type Purchase, type Quote, type Sale, type SaleReturn } from '../types'
 
 export const ARCHIVE_KIND = 'ferrepos-sales-archive'
 export const PURGED_SALES_KEY = 'sales-archive-purged'
+
+export type ArchiveDocKind = 'sales' | 'purchases' | 'shifts' | 'quotes'
 
 export interface ArchivedSale extends Sale {
   folio: string
@@ -13,25 +16,71 @@ export interface ArchivedSale extends Sale {
   time: string
 }
 
+export interface ArchivedPurchase extends Purchase {
+  folio: string
+  date: string
+  time: string
+}
+
+export interface ArchivedShift extends CashShift {
+  folio: string
+  date: string
+  time: string
+}
+
+export interface ArchivedQuote extends Quote {
+  folio: string
+  date: string
+  time: string
+}
+
 export interface SalesArchiveFile {
   kind: typeof ARCHIVE_KIND
-  version: 1
+  version: 1 | 2
   year: number
   exportedAt: number
   storeName: string
   ticketCount: number
   totalAmount: number
   sales: ArchivedSale[]
+  purchases: ArchivedPurchase[]
+  shifts: ArchivedShift[]
+  quotes: ArchivedQuote[]
 }
 
 export interface YearSalesSummary {
   year: number
   ticketCount: number
   totalAmount: number
+  purchaseCount: number
+  shiftCount: number
+  quoteCount: number
+}
+
+export interface ArchiveBrowseItem {
+  id?: number
+  createdAt: number
+  folio: string
+  time: string
+  party: string
+  total: number
+  detail: string
 }
 
 export function saleYear(createdAt: number): number {
   return new Date(createdAt).getFullYear()
+}
+
+export function shiftStamp(shift: Pick<CashShift, 'closedAt' | 'openedAt'>): number {
+  return shift.closedAt || shift.openedAt
+}
+
+export function purchaseFolio(id?: number): string {
+  return `COM-${String(id ?? 0).padStart(6, '0')}`
+}
+
+export function shiftFolio(id?: number): string {
+  return `CT-${String(id ?? 0).padStart(6, '0')}`
 }
 
 export function saleStatus(sale: Sale, returns: SaleReturn[] = []): string {
@@ -42,19 +91,29 @@ export function saleStatus(sale: Sale, returns: SaleReturn[] = []): string {
   return 'Pagado'
 }
 
-export function summarizeSalesByYear(sales: Sale[]): YearSalesSummary[] {
+export function summarizeArchiveYears(input: { sales: Sale[]; purchases: Purchase[]; shifts: CashShift[]; quotes: Quote[] }): YearSalesSummary[] {
   const years = new Map<number, YearSalesSummary>()
-  for (const sale of sales) {
-    const year = saleYear(sale.createdAt)
-    const current = years.get(year) ?? { year, ticketCount: 0, totalAmount: 0 }
+  const ensure = (year: number) => {
+    const current = years.get(year) ?? { year, ticketCount: 0, totalAmount: 0, purchaseCount: 0, shiftCount: 0, quoteCount: 0 }
+    years.set(year, current)
+    return current
+  }
+  for (const sale of input.sales) {
+    const current = ensure(saleYear(sale.createdAt))
     current.ticketCount += 1
     current.totalAmount = roundMoney(current.totalAmount + sale.total)
-    years.set(year, current)
   }
+  for (const purchase of input.purchases) ensure(saleYear(purchase.createdAt)).purchaseCount += 1
+  for (const shift of input.shifts.filter((item) => item.status === 'closed')) ensure(saleYear(shiftStamp(shift))).shiftCount += 1
+  for (const quote of input.quotes) ensure(saleYear(quote.createdAt)).quoteCount += 1
   return [...years.values()].sort((a, b) => b.year - a.year)
 }
 
-export function buildSalesArchive(year: number, sales: Sale[], returns: SaleReturn[], settings: AppSettings): SalesArchiveFile {
+export function summarizeSalesByYear(sales: Sale[]): YearSalesSummary[] {
+  return summarizeArchiveYears({ sales, purchases: [], shifts: [], quotes: [] })
+}
+
+export function buildSalesArchive(year: number, sales: Sale[], returns: SaleReturn[], settings: AppSettings, extras?: { purchases?: Purchase[]; shifts?: CashShift[]; quotes?: Quote[] }): SalesArchiveFile {
   const archived = sales
     .filter((sale) => saleYear(sale.createdAt) === year)
     .sort((a, b) => a.createdAt - b.createdAt)
@@ -65,40 +124,86 @@ export function buildSalesArchive(year: number, sales: Sale[], returns: SaleRetu
       date: formatDate(sale.createdAt, settings.locale),
       time: formatTime(sale.createdAt, settings.locale),
     }))
+  const purchases = (extras?.purchases ?? [])
+    .filter((purchase) => saleYear(purchase.createdAt) === year)
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .map((purchase) => ({
+      ...purchase,
+      folio: purchaseFolio(purchase.id),
+      date: formatDate(purchase.createdAt, settings.locale),
+      time: formatTime(purchase.createdAt, settings.locale),
+    }))
+  const shifts = (extras?.shifts ?? [])
+    .filter((shift) => shift.status === 'closed' && saleYear(shiftStamp(shift)) === year)
+    .sort((a, b) => shiftStamp(a) - shiftStamp(b))
+    .map((shift) => ({
+      ...shift,
+      folio: shiftFolio(shift.id),
+      date: formatDate(shiftStamp(shift), settings.locale),
+      time: formatTime(shiftStamp(shift), settings.locale),
+    }))
+  const quotes = (extras?.quotes ?? [])
+    .filter((quote) => saleYear(quote.createdAt) === year)
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .map((quote) => ({
+      ...quote,
+      folio: quoteCode(quote),
+      date: formatDate(quote.createdAt, settings.locale),
+      time: formatTime(quote.createdAt, settings.locale),
+    }))
   return {
     kind: ARCHIVE_KIND,
-    version: 1,
+    version: 2,
     year,
     exportedAt: Date.now(),
     storeName: settings.storeName,
     ticketCount: archived.length,
     totalAmount: roundMoney(archived.reduce((sum, sale) => sum + sale.total, 0)),
     sales: archived,
+    purchases,
+    shifts,
+    quotes,
   }
 }
 
-export function archiveFingerprint(sales: Sale[]): string {
-  return sales
-    .map((sale) => `${sale.id ?? 0}:${sale.createdAt}:${sale.total}`)
-    .sort()
-    .join('|')
+export function archiveFingerprint(input: { sales: Sale[]; purchases: Purchase[]; shifts: CashShift[]; quotes: Quote[] } | Sale[]): string {
+  if (Array.isArray(input)) {
+    return input.map((sale) => `s:${sale.id ?? 0}:${sale.createdAt}:${sale.total}`).sort().join('|')
+  }
+  return [
+    ...input.sales.map((sale) => `s:${sale.id ?? 0}:${sale.createdAt}:${sale.total}`),
+    ...input.purchases.map((purchase) => `p:${purchase.id ?? 0}:${purchase.createdAt}:${purchase.total}`),
+    ...input.shifts.filter((shift) => shift.status === 'closed').map((shift) => `c:${shift.id ?? 0}:${shiftStamp(shift)}:${shift.countedCash ?? 0}`),
+    ...input.quotes.map((quote) => `q:${quote.id ?? 0}:${quote.createdAt}:${quote.total}`),
+  ].sort().join('|')
+}
+
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : []
 }
 
 export function parseSalesArchive(raw: unknown): SalesArchiveFile {
   const data = raw && typeof raw === 'object' ? (raw as Partial<SalesArchiveFile>) : null
   if (!data || data.kind !== ARCHIVE_KIND || !Array.isArray(data.sales) || !Number.isInteger(data.year)) {
-    throw new Error('Ese archivo no es un archivo histórico de ventas de FerrePOS.')
+    throw new Error('Ese archivo no es un archivo histórico de FerrePOS.')
   }
   const year = data.year as number
+  const sales = data.sales
+  const purchases = asArray<ArchivedPurchase>(data.purchases)
+  const shifts = asArray<ArchivedShift>(data.shifts)
+  const quotes = asArray<ArchivedQuote>(data.quotes)
   return {
     kind: ARCHIVE_KIND,
-    version: 1,
+    version: data.version === 2 ? 2 : 1,
     year,
     exportedAt: Number(data.exportedAt) || 0,
     storeName: data.storeName || '',
-    ticketCount: data.sales.length,
-    totalAmount: roundMoney(data.sales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
-    sales: data.sales,
+    ticketCount: sales.length,
+    totalAmount: roundMoney(sales.reduce((sum, sale) => sum + (Number(sale.total) || 0), 0)),
+    sales,
+    purchases,
+    shifts,
+    quotes,
   }
 }
 
@@ -109,32 +214,92 @@ export function findArchivedSale(archive: SalesArchiveFile, query: string): Arch
 }
 
 export function saleMatchesArchiveQuery(sale: ArchivedSale, query: string): boolean {
+  return archiveItemMatches({ folio: sale.folio, party: sale.customerName || '', id: sale.id }, query)
+}
+
+export function archiveItemMatches(item: { folio?: string; party?: string; id?: number }, query: string): boolean {
   const clean = query.trim().toLowerCase()
   if (!clean) return true
-  const folio = (sale.folio || '').toLowerCase()
-  const customer = (sale.customerName || '').toLowerCase()
-  return folio === clean || folio.includes(clean) || String(sale.id ?? '') === clean || customer.includes(clean)
+  const folio = (item.folio || '').toLowerCase()
+  const party = (item.party || '').toLowerCase()
+  return folio === clean || folio.includes(clean) || String(item.id ?? '') === clean || party.includes(clean)
 }
 
 export const ARCHIVE_MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
 
-export interface ArchiveMonthGroup {
+export const ARCHIVE_TABS: { id: ArchiveDocKind; label: string }[] = [
+  { id: 'sales', label: 'Tickets de Venta' },
+  { id: 'purchases', label: 'Compras a Proveedores' },
+  { id: 'shifts', label: 'Cierres de Caja / Turnos' },
+  { id: 'quotes', label: 'Cotizaciones' },
+]
+
+export interface ArchiveMonthGroup<T extends { createdAt: number } = ArchivedSale> {
   month: number
   label: string
   ticketCount: number
-  days: { day: number; ticketCount: number; sales: ArchivedSale[] }[]
+  days: { day: number; ticketCount: number; sales: T[] }[]
 }
 
-export function archiveMonthGroups(archive: SalesArchiveFile, query = ''): ArchiveMonthGroup[] {
-  const months = new Map<number, Map<number, ArchivedSale[]>>()
-  for (const sale of archive.sales) {
-    if (!saleMatchesArchiveQuery(sale, query)) continue
-    const date = new Date(sale.createdAt)
+export function archiveBrowseItems(archive: SalesArchiveFile, kind: ArchiveDocKind): ArchiveBrowseItem[] {
+  if (kind === 'purchases') {
+    return archive.purchases.map((purchase) => ({
+      id: purchase.id,
+      createdAt: purchase.createdAt,
+      folio: purchase.folio || purchaseFolio(purchase.id),
+      time: purchase.time,
+      party: purchase.supplierName || 'Proveedor',
+      total: purchase.total,
+      detail: purchase.items.map((item) => `${item.qty} ${item.name}`).join(', '),
+    }))
+  }
+  if (kind === 'shifts') {
+    return archive.shifts.map((shift) => ({
+      id: shift.id,
+      createdAt: shiftStamp(shift),
+      folio: shift.folio || shiftFolio(shift.id),
+      time: shift.time,
+      party: shift.closedBy || shift.cashier || 'Caja',
+      total: shift.countedCash ?? shift.expectedCash ?? 0,
+      detail: `Apertura ${shift.openingAmount} · Esperado ${shift.expectedCash ?? 0} · Contado ${shift.countedCash ?? 0}`,
+    }))
+  }
+  if (kind === 'quotes') {
+    return archive.quotes.map((quote) => ({
+      id: quote.id,
+      createdAt: quote.createdAt,
+      folio: quote.folio || quoteCode(quote),
+      time: quote.time,
+      party: quote.customerName || 'Mostrador',
+      total: quote.total,
+      detail: quote.items.map((item) => `${item.qty} ${item.name}`).join(', '),
+    }))
+  }
+  return archive.sales.map((sale) => ({
+    id: sale.id,
+    createdAt: sale.createdAt,
+    folio: sale.folio,
+    time: sale.time,
+    party: sale.customerName || 'Mostrador',
+    total: sale.total,
+    detail: sale.items.map((item) => `${item.qty} ${item.name}`).join(', '),
+  }))
+}
+
+export function archiveMonthGroups<T extends { createdAt: number; folio?: string; customerName?: string; id?: number }>(archive: { sales: T[] }, query = ''): ArchiveMonthGroup<T>[] {
+  return groupArchiveRecords(archive.sales, query, (item) => ({ folio: item.folio, party: item.customerName, id: item.id }))
+}
+
+export function groupArchiveRecords<T extends { createdAt: number }>(records: T[], query: string, identity: (item: T) => { folio?: string; party?: string; id?: number }): ArchiveMonthGroup<T>[] {
+  const months = new Map<number, Map<number, T[]>>()
+  for (const item of records) {
+    if (!archiveItemMatches(identity(item), query)) continue
+    const date = new Date(item.createdAt)
     const month = date.getMonth()
     const day = date.getDate()
-    const days = months.get(month) ?? new Map<number, ArchivedSale[]>()
+    const days = months.get(month) ?? new Map<number, T[]>()
     const list = days.get(day) ?? []
-    list.push(sale)
+    list.push(item)
     days.set(day, list)
     months.set(month, days)
   }

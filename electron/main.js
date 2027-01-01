@@ -104,10 +104,9 @@ function sendUpdateReady(info) {
 }
 
 function setupAutoUpdater() {
-  autoUpdater.autoDownload = false
+  autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = false
   autoUpdater.allowDowngrade = false
-  autoUpdater.on('update-available', (info) => sendUpdateReady(info))
   autoUpdater.on('update-downloaded', (info) => {
     updateDownloaded = true
     sendUpdateReady(info)

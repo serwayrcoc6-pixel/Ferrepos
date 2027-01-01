@@ -1,0 +1,11 @@
+{
+  "version": "0.1.34",
+  "appVersion": "0034",
+  "title": "Nuevas mejoras y errores corregidos",
+  "items": [
+    "El logotipo del ticket térmico se guarda a 380 px de ancho, en blanco y negro nítido, sin pixelarse en la vista previa ni en la impresión.",
+    "El archivo fiscal anual separa tickets de venta, compras a proveedores, cierres de caja y cotizaciones, tanto en Excel y JSON como en el explorador por meses y días.",
+    "Al vaciar el historial del año se eliminan ventas, cierres y cotizaciones; las compras solo se borran si marcas la casilla opcional.",
+    "Las actualizaciones se descargan en segundo plano sin dejar la pantalla en blanco, y el aviso muestra las mejoras antes de aplicarlas con Actualizar ahora."
+  ]
+}

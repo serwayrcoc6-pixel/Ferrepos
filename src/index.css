@@ -359,6 +359,10 @@ html[data-palette='black'] .panel-solid {
   overflow-wrap: anywhere;
 }
 
+.ticket-paper img {
+  image-rendering: auto;
+}
+
 @media print {
   #ticket-print-root {
     display: block;

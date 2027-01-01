@@ -16,7 +16,7 @@ export function TicketHeader({ settings, title }: { settings: AppSettings; title
     <header className="text-center">
       {design.showLogo && (settings.ticketLogo || settings.logo) ? (
         <div className="mb-1 flex justify-center">
-          <StoreLogo logo={settings.ticketLogo || settings.logo} name={settings.storeName} className="h-12 w-12 contrast-150 grayscale" />
+          <StoreLogo logo={settings.ticketLogo || settings.logo} name={settings.storeName} className="h-16 w-16" thermal />
         </div>
       ) : null}
       <p className="text-base font-bold tracking-wide">{settings.storeName}</p>

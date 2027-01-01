@@ -1,8 +1,33 @@
+import { readFileSync } from 'node:fs'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 import { mailMiddleware } from './server/node-mail.mjs'
 import { VitePWA } from 'vite-plugin-pwa'
+
+const changelogFile = new URL('./src/changelog.json', import.meta.url)
+
+const changelogAsset: Plugin = {
+  name: 'ferrepos-changelog',
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      if (!req.url?.startsWith('/changelog.json')) {
+        next()
+        return
+      }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8')
+      res.setHeader('Cache-Control', 'no-store')
+      res.end(readFileSync(changelogFile))
+    })
+  },
+  generateBundle() {
+    this.emitFile({
+      type: 'asset',
+      fileName: 'changelog.json',
+      source: readFileSync(changelogFile, 'utf8'),
+    })
+  },
+}
 
 const mailRelay: Plugin = {
   name: 'ferrepos-mail',
@@ -13,6 +38,7 @@ const mailRelay: Plugin = {
 export default defineConfig({
   plugins: [
     mailRelay,
+    changelogAsset,
     react(),
     tailwindcss(),
     VitePWA({
@@ -52,7 +78,7 @@ export default defineConfig({
       workbox: {
         skipWaiting: false,
         clientsClaim: false,
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,woff2,json}'],
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,

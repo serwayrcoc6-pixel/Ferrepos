@@ -250,13 +250,15 @@ class EscPos {
     const img = new Image()
     img.src = src
     await img.decode()
-    const width = 192
+    const width = 384
     const height = Math.max(1, Math.round((img.naturalHeight / Math.max(1, img.naturalWidth)) * width))
     const canvas = document.createElement('canvas')
     canvas.width = width
-    canvas.height = Math.min(height, 240)
+    canvas.height = Math.min(height, 384)
     const ctx = canvas.getContext('2d')
     if (!ctx) return
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height)

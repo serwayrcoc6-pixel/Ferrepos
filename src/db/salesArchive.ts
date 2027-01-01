@@ -9,7 +9,9 @@ import {
   gzipText,
   PURGED_SALES_KEY,
   saleYear,
-  summarizeSalesByYear,
+  shiftStamp,
+  summarizeArchiveYears,
+  type ArchiveDocKind,
   type SalesArchiveFile,
   type YearSalesSummary,
 } from '../lib/salesArchive'
@@ -27,12 +29,35 @@ interface ArchiveProof {
   downloadedAt: number
 }
 
+type PurgedStore = Partial<Record<ArchiveDocKind, Record<string, number>>>
+
 export async function listSaleYears(): Promise<YearSalesSummary[]> {
-  return summarizeSalesByYear(await db.sales.toArray())
+  const [sales, purchases, shifts, quotes] = await Promise.all([
+    db.sales.toArray(),
+    db.purchases.toArray(),
+    db.shifts.toArray(),
+    db.quotes.toArray(),
+  ])
+  return summarizeArchiveYears({ sales, purchases, shifts, quotes })
+}
+
+export async function recordsOfYear(year: number) {
+  const [sales, purchases, shifts, quotes] = await Promise.all([
+    db.sales.toArray(),
+    db.purchases.toArray(),
+    db.shifts.toArray(),
+    db.quotes.toArray(),
+  ])
+  return {
+    sales: sales.filter((sale) => saleYear(sale.createdAt) === year),
+    purchases: purchases.filter((purchase) => saleYear(purchase.createdAt) === year),
+    shifts: shifts.filter((shift) => shift.status === 'closed' && saleYear(shiftStamp(shift)) === year),
+    quotes: quotes.filter((quote) => saleYear(quote.createdAt) === year),
+  }
 }
 
 export async function salesOfYear(year: number) {
-  return (await db.sales.toArray()).filter((sale) => saleYear(sale.createdAt) === year)
+  return (await recordsOfYear(year)).sales
 }
 
 function readProof(): ArchiveProof | null {
@@ -47,15 +72,18 @@ function readProof(): ArchiveProof | null {
 export async function archiveDownloadReady(year: number): Promise<boolean> {
   const proof = readProof()
   if (!proof || proof.year !== year) return false
-  return proof.fingerprint === archiveFingerprint(await salesOfYear(year))
+  return proof.fingerprint === archiveFingerprint(await recordsOfYear(year))
 }
 
 export async function downloadYearArchive(year: number): Promise<SalesArchiveFile> {
   assertAdmin()
   const settings = await getSettings()
-  const [sales, returns] = await Promise.all([salesOfYear(year), db.returns.toArray()])
-  if (sales.length === 0) throw new Error('Ese año no tiene tickets para archivar.')
-  const archive = buildSalesArchive(year, sales, returns, settings)
+  const records = await recordsOfYear(year)
+  const returns = await db.returns.toArray()
+  if (records.sales.length + records.purchases.length + records.shifts.length + records.quotes.length === 0) {
+    throw new Error('Ese año no tiene registros para archivar.')
+  }
+  const archive = buildSalesArchive(year, records.sales, returns, settings, records)
   const ticketRows = archive.sales.map((sale) => [
     sale.folio,
     sale.createdAt,
@@ -84,8 +112,8 @@ export async function downloadYearArchive(year: number): Promise<SalesArchiveFil
   ]))
   await downloadExcel([
     {
-      name: 'Tickets',
-      title: `Archivo fiscal ${year}`,
+      name: 'Tickets de Venta',
+      title: `Archivo fiscal ${year} · Tickets de Venta`,
       subtitle: settings.storeName,
       columns: [
         { label: 'Folio', kind: 'code' },
@@ -107,7 +135,7 @@ export async function downloadYearArchive(year: number): Promise<SalesArchiveFil
       totals: ['', '', '', '', '', '', '', 'Total', '', '', '', archive.totalAmount, '', ''],
     },
     {
-      name: 'Productos',
+      name: 'Productos de Venta',
       title: `Detalle de productos ${year}`,
       columns: [
         { label: 'Folio', kind: 'code' },
@@ -121,13 +149,78 @@ export async function downloadYearArchive(year: number): Promise<SalesArchiveFil
       ],
       rows: lineRows,
     },
+    {
+      name: 'Compras',
+      title: `Archivo fiscal ${year} · Compras a Proveedores`,
+      subtitle: settings.storeName,
+      columns: [
+        { label: 'Folio', kind: 'code' },
+        { label: 'Fecha y hora', kind: 'date' },
+        { label: 'Proveedor', kind: 'text' },
+        { label: 'Productos', kind: 'text', wrap: true },
+        { label: 'Total', kind: 'money' },
+        { label: 'Estado', kind: 'text' },
+      ],
+      rows: archive.purchases.map((purchase) => [
+        purchase.folio,
+        purchase.createdAt,
+        purchase.supplierName,
+        purchase.items.map((item) => `${item.qty} ${item.name}`).join('\n'),
+        purchase.total,
+        purchase.paymentStatus === 'credit' ? 'Crédito' : 'Pagada',
+      ]),
+    },
+    {
+      name: 'Cierres de Caja',
+      title: `Archivo fiscal ${year} · Cierres de Caja / Turnos`,
+      subtitle: settings.storeName,
+      columns: [
+        { label: 'Folio', kind: 'code' },
+        { label: 'Cierre', kind: 'date' },
+        { label: 'Cajero', kind: 'text' },
+        { label: 'Apertura', kind: 'money' },
+        { label: 'Esperado', kind: 'money' },
+        { label: 'Contado', kind: 'money' },
+        { label: 'Diferencia', kind: 'money' },
+      ],
+      rows: archive.shifts.map((shift) => [
+        shift.folio,
+        shiftStamp(shift),
+        shift.closedBy || shift.cashier,
+        shift.openingAmount,
+        shift.expectedCash ?? 0,
+        shift.countedCash ?? 0,
+        shift.difference ?? 0,
+      ]),
+    },
+    {
+      name: 'Cotizaciones',
+      title: `Archivo fiscal ${year} · Cotizaciones`,
+      subtitle: settings.storeName,
+      columns: [
+        { label: 'Folio', kind: 'code' },
+        { label: 'Fecha y hora', kind: 'date' },
+        { label: 'Cliente', kind: 'text' },
+        { label: 'Productos', kind: 'text', wrap: true },
+        { label: 'Total', kind: 'money' },
+        { label: 'Estado', kind: 'text' },
+      ],
+      rows: archive.quotes.map((quote) => [
+        quote.folio,
+        quote.createdAt,
+        quote.customerName || 'Mostrador',
+        quote.items.map((item) => `${item.qty} ${item.name}`).join('\n'),
+        quote.total,
+        quote.status === 'converted' ? 'Convertida' : 'Abierta',
+      ]),
+    },
   ], settings, `archivo-fiscal-${year}.xlsx`)
 
   const json = JSON.stringify(archive)
   const compressed = await gzipText(json)
   const gzipped = compressed.type === 'application/gzip'
   downloadBlob(compressed, gzipped ? `archivo-consulta-${year}.json.gz` : `archivo-consulta-${year}.json`)
-  sessionStorage.setItem(PROOF_KEY, JSON.stringify({ year, fingerprint: archiveFingerprint(sales), downloadedAt: Date.now() } satisfies ArchiveProof))
+  sessionStorage.setItem(PROOF_KEY, JSON.stringify({ year, fingerprint: archiveFingerprint(records), downloadedAt: Date.now() } satisfies ArchiveProof))
   return archive
 }
 
@@ -140,23 +233,32 @@ export async function sendYearPurgeCode(year: number): Promise<MailChallenge> {
   return requestArchiveChallenge(to, year)
 }
 
-async function readPurgedYears(): Promise<Record<string, number>> {
+async function readPurgedStore(): Promise<PurgedStore> {
   try {
     const raw = (await db.meta.get(PURGED_SALES_KEY))?.value
-    return raw ? (JSON.parse(raw) as Record<string, number>) : {}
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as PurgedStore | Record<string, number>
+    if (parsed && typeof parsed === 'object' && ('sales' in parsed || 'quotes' in parsed || 'shifts' in parsed || 'purchases' in parsed)) {
+      return parsed as PurgedStore
+    }
+    return { sales: parsed as Record<string, number> }
   } catch {
     return {}
   }
 }
 
-export async function saleWasPurged(createdAt: number): Promise<boolean> {
-  const purged = await readPurgedYears()
+export async function recordWasPurged(kind: ArchiveDocKind, createdAt: number): Promise<boolean> {
+  const purged = await readPurgedStore()
   const year = saleYear(createdAt)
-  const at = purged[String(year)]
+  const at = purged[kind]?.[String(year)]
   return Boolean(at && createdAt <= at)
 }
 
-async function deleteCloudSales(localIds: number[]): Promise<void> {
+export async function saleWasPurged(createdAt: number): Promise<boolean> {
+  return recordWasPurged('sales', createdAt)
+}
+
+async function deleteCloudRows(table: string, localIds: number[]): Promise<void> {
   const supabase = getSupabase()
   if (!supabase || localIds.length === 0) return
   const session = await supabase.auth.getSession()
@@ -164,35 +266,65 @@ async function deleteCloudSales(localIds: number[]): Promise<void> {
   const negocioId = await getNegocioId()
   for (let index = 0; index < localIds.length; index += 80) {
     const chunk = localIds.slice(index, index + 80)
-    let query = supabase.from('sales').delete().in('local_id', chunk)
+    let query = supabase.from(table).delete().in('local_id', chunk)
     if (negocioId) query = query.eq('negocio_id', negocioId)
     const { error } = await query
     if (error) throw new Error(error.message || 'No se pudo vaciar el historial en la nube.')
   }
 }
 
-export async function purgeYearSales(input: { year: number; challenge: MailChallenge; code: string; pin: string }): Promise<number> {
+async function dropQueued(entity: string, ids: number[]) {
+  const queued = await db.syncQueue.where('entity').equals(entity).toArray()
+  await db.syncQueue.bulkDelete(queued.filter((item) => ids.includes(item.localId)).map((item) => item.id!).filter(Boolean))
+}
+
+export async function purgeYearSales(input: { year: number; challenge: MailChallenge; code: string; pin: string; includePurchases?: boolean }): Promise<number> {
   const admin = assertAdmin()
   if (!(await archiveDownloadReady(input.year))) throw new Error('Primero descarga el archivo fiscal y de consulta de ese año.')
   await verifyMailChallenge(input.challenge, input.code.trim())
   if (!admin.pinHash || !(await verifyPin(input.pin.trim(), admin.pinSalt, admin.pinHash))) {
     throw new Error('El PIN del administrador no es correcto.')
   }
-  const sales = await salesOfYear(input.year)
-  const ids = sales.map((sale) => sale.id).filter((id): id is number => Boolean(id))
-  if (ids.length === 0) throw new Error('Ese año ya no tiene tickets en este dispositivo.')
-  await deleteCloudSales(ids)
+  const records = await recordsOfYear(input.year)
+  const saleIds = records.sales.map((sale) => sale.id).filter((id): id is number => Boolean(id))
+  const quoteIds = records.quotes.map((quote) => quote.id).filter((id): id is number => Boolean(id))
+  const shiftIds = records.shifts.map((shift) => shift.id).filter((id): id is number => Boolean(id))
+  const purchaseIds = input.includePurchases ? records.purchases.map((purchase) => purchase.id).filter((id): id is number => Boolean(id)) : []
+  const returnIds = (await db.returns.toArray()).filter((item) => item.saleId && saleIds.includes(item.saleId)).map((item) => item.id).filter((id): id is number => Boolean(id))
+  const movementIds = (await db.cashMovements.toArray()).filter((item) => shiftIds.includes(item.shiftId)).map((item) => item.id).filter((id): id is number => Boolean(id))
+  const total = saleIds.length + quoteIds.length + shiftIds.length + purchaseIds.length
+  if (total === 0) throw new Error('Ese año ya no tiene registros para vaciar en este dispositivo.')
+  await deleteCloudRows('sales', saleIds)
+  await deleteCloudRows('returns', returnIds)
+  await deleteCloudRows('quotes', quoteIds)
+  await deleteCloudRows('shifts', shiftIds)
+  await deleteCloudRows('cash_movements', movementIds)
+  if (input.includePurchases) await deleteCloudRows('purchases', purchaseIds)
   const purgedAt = Date.now()
-  await db.transaction('rw', db.sales, db.syncQueue, db.meta, async () => {
-    await db.sales.bulkDelete(ids)
-    const queued = await db.syncQueue.where('entity').equals('sales').toArray()
-    await db.syncQueue.bulkDelete(queued.filter((item) => ids.includes(item.localId)).map((item) => item.id!).filter(Boolean))
-    const lastDeleted = Math.max(Number((await db.meta.get('last-deleted-sale'))?.value ?? 0), ...ids)
-    await db.meta.put({ key: 'last-deleted-sale', value: String(lastDeleted) })
-    const purged = await readPurgedYears()
-    purged[String(input.year)] = purgedAt
+  await db.transaction('rw', [db.sales, db.returns, db.quotes, db.shifts, db.cashMovements, db.purchases, db.syncQueue, db.meta], async () => {
+    if (saleIds.length) await db.sales.bulkDelete(saleIds)
+    if (returnIds.length) await db.returns.bulkDelete(returnIds)
+    if (quoteIds.length) await db.quotes.bulkDelete(quoteIds)
+    if (shiftIds.length) await db.shifts.bulkDelete(shiftIds)
+    if (movementIds.length) await db.cashMovements.bulkDelete(movementIds)
+    if (purchaseIds.length) await db.purchases.bulkDelete(purchaseIds)
+    await dropQueued('sales', saleIds)
+    await dropQueued('returns', returnIds)
+    await dropQueued('quotes', quoteIds)
+    await dropQueued('shifts', shiftIds)
+    await dropQueued('cashMovements', movementIds)
+    await dropQueued('purchases', purchaseIds)
+    if (saleIds.length) {
+      const lastDeleted = Math.max(Number((await db.meta.get('last-deleted-sale'))?.value ?? 0), ...saleIds)
+      await db.meta.put({ key: 'last-deleted-sale', value: String(lastDeleted) })
+    }
+    const purged = await readPurgedStore()
+    purged.sales = { ...(purged.sales ?? {}), [String(input.year)]: purgedAt }
+    purged.quotes = { ...(purged.quotes ?? {}), [String(input.year)]: purgedAt }
+    purged.shifts = { ...(purged.shifts ?? {}), [String(input.year)]: purgedAt }
+    if (input.includePurchases) purged.purchases = { ...(purged.purchases ?? {}), [String(input.year)]: purgedAt }
     await db.meta.put({ key: PURGED_SALES_KEY, value: JSON.stringify(purged) })
   })
   sessionStorage.removeItem(PROOF_KEY)
-  return ids.length
+  return total
 }

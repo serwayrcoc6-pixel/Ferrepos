@@ -1,9 +1,9 @@
 import { useObjectUrl } from '../hooks/useObjectUrl'
 import type { StoredImage } from '../lib/storedImage'
 
-export function StoreLogo({ logo, name, className = 'h-10 w-10', fallback = false }: { logo?: StoredImage; name: string; className?: string; fallback?: boolean }) {
+export function StoreLogo({ logo, name, className = 'h-10 w-10', fallback = false, thermal = false }: { logo?: StoredImage; name: string; className?: string; fallback?: boolean; thermal?: boolean }) {
   const url = useObjectUrl(logo)
-  if (url) return <img src={url} alt={name} className={`${className} rounded-xl object-cover`} />
+  if (url) return <img src={url} alt={name} className={`${className} rounded-xl ${thermal ? 'object-contain bg-white' : 'object-cover'}`} style={thermal ? { imageRendering: 'auto' } : undefined} />
   if (!fallback) return null
   const letter = (name.trim()[0] || 'F').toUpperCase()
   return (

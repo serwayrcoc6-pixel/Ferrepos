@@ -427,7 +427,7 @@ export function SettingsPage() {
               {session.admin ? <FolioSettingsPanel onPreview={setFolioPreview} /> : null}
               <h3 className="font-semibold">Diseño de Ticket (80/58mm)</h3>
               <div className="flex items-center gap-3">
-                <StoreLogo logo={form.ticketLogo} name={form.storeName} className="h-14 w-14 contrast-125 grayscale" fallback />
+                <StoreLogo logo={form.ticketLogo} name={form.storeName} className="h-16 w-16" fallback thermal />
                 <label className="cursor-pointer rounded-2xl bg-white/10 px-3 py-2 text-sm">
                   Logotipo para Ticket Térmico (Blanco y Negro)
                   <input type="file" accept="image/*" className="hidden" onChange={(event) => void handleTicketLogo(event.target.files?.[0])} />

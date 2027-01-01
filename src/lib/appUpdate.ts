@@ -1,19 +1,31 @@
 import { registerSW } from 'virtual:pwa-register'
+import { fetchLatestChangelog, type AppChangelog } from './changelog'
 import { getDesktop } from './desktop'
 
 const UPDATE_CHECK_MS = 60_000
 
+export interface AppUpdateState {
+  ready: boolean
+  version: string
+  notes: AppChangelog | null
+}
+
 let applyUpdate: ((reloadPage?: boolean) => Promise<void>) | undefined
-let updateReady = false
+let updateState: AppUpdateState = { ready: false, version: '', notes: null }
 const listeners = new Set<() => void>()
 
 function emit() {
   for (const listener of listeners) listener()
 }
 
-function markUpdateReady() {
-  if (updateReady) return
-  updateReady = true
+async function markUpdateReady(version = '') {
+  if (updateState.ready && updateState.notes) return
+  const notes = await fetchLatestChangelog()
+  updateState = {
+    ready: true,
+    version: version || notes.version,
+    notes,
+  }
   emit()
 }
 
@@ -31,7 +43,9 @@ function watchForUpdates(registration: ServiceWorkerRegistration | undefined) {
 export function startAppUpdates() {
   const desktop = getDesktop()
   if (desktop) {
-    desktop.onUpdateReady(() => markUpdateReady())
+    desktop.onUpdateReady((info) => {
+      void markUpdateReady(info.version ? `v${info.version.replace(/^v/, '')}` : '')
+    })
     void desktop.checkForUpdates()
     applyUpdate = async () => {
       await desktop.installUpdate()
@@ -40,15 +54,21 @@ export function startAppUpdates() {
   }
   applyUpdate = registerSW({
     immediate: true,
-    onNeedRefresh: markUpdateReady,
+    onNeedRefresh: () => {
+      void markUpdateReady()
+    },
     onRegisteredSW(_swUrl, registration) {
       watchForUpdates(registration)
     },
   })
 }
 
+export function appUpdateState() {
+  return updateState
+}
+
 export function appUpdateReady() {
-  return updateReady
+  return updateState.ready
 }
 
 export function subscribeAppUpdate(listener: () => void) {

@@ -8,7 +8,7 @@ import { extraDataOf } from './cloudColumns'
 import { writeCloudRow } from './cloudWrite'
 import { storedImageToBlob, toStoredImage, type StoredImage } from '../lib/storedImage'
 import { normalizeSettings } from '../lib/settings'
-import { saleWasPurged } from './salesArchive'
+import { recordWasPurged, saleWasPurged } from './salesArchive'
 
 type Row = Record<string, unknown>
 
@@ -429,6 +429,7 @@ export async function pullCloudData(): Promise<number> {
       cod: Boolean(row.cod) || undefined,
       syncStatus: 'synced',
     }
+    if (await recordWasPurged('quotes', record.createdAt)) continue
     const existing = localId ? await db.quotes.get(localId) : undefined
     if (existing?.syncStatus === 'pending') continue
     await putByLocalId(db.quotes, localId, record)
@@ -453,6 +454,7 @@ export async function pullCloudData(): Promise<number> {
       createdAt: stamp(row.created_at),
       syncStatus: 'synced',
     }
+    if (await saleWasPurged(record.createdAt)) continue
     const existing = localId ? await db.returns.get(localId) : undefined
     if (existing?.syncStatus === 'pending') continue
     await putByLocalId(db.returns, localId, record)
@@ -528,6 +530,7 @@ export async function pullCloudData(): Promise<number> {
       handoverReason: text(extra.handover_reason) || undefined,
       syncStatus: 'synced',
     }
+    if (record.status === 'closed' && await recordWasPurged('shifts', record.closedAt || record.openedAt)) continue
     const existing = localId ? await db.shifts.get(localId) : undefined
     if (existing?.syncStatus === 'pending') continue
     await putByLocalId(db.shifts, localId, record)
@@ -550,6 +553,7 @@ export async function pullCloudData(): Promise<number> {
       createdAt: stamp(row.created_at),
       syncStatus: 'synced',
     }
+    if (await recordWasPurged('shifts', record.createdAt)) continue
     const existing = localId ? await db.cashMovements.get(localId) : undefined
     if (existing?.syncStatus === 'pending') continue
     await putByLocalId(db.cashMovements, localId, record)
@@ -579,6 +583,7 @@ export async function pullCloudData(): Promise<number> {
       balance: num(row.balance),
       syncStatus: 'synced',
     }
+    if (await recordWasPurged('purchases', record.createdAt)) continue
     const existing = localId ? await db.purchases.get(localId) : undefined
     if (existing?.syncStatus === 'pending') continue
     await putByLocalId(db.purchases, localId, record)
