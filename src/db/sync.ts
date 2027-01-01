@@ -3,6 +3,7 @@ import { assertSignedIn } from '../lib/access'
 import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser, CreditAccount, Product, Sale } from '../types'
+import { hashPin, newSalt, verifyPin } from '../lib/auth'
 import { isCloudBackoffError, writeCloudRow, writeSaleCloud } from './cloudWrite'
 import { storedImageToBlob } from '../lib/storedImage'
 import { currentPullRun, isPullingFromCloud } from './syncLock'
@@ -274,9 +275,7 @@ async function pushQueueItem(itemId: number): Promise<void> {
     users: async () => {
       const user = await db.users.get(item.localId)
       if (!user) return
-      const { error } = await upsertWithExtras('users', userPayload(user), {})
-      if (error) throw error
-      await db.users.update(user.id!, { syncStatus: 'synced', pendienteSincronizar: false })
+      await pushUserRowNow(user.id!)
     },
     partners: async () => {
       const partner = await db.partners.get(item.localId)
@@ -540,7 +539,10 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
     if (isPullingFromCloud()) {
       return { ok: true, skipped: true, pushed, message: 'Descarga en curso. El envío espera a que termine.' }
     }
+    const { ignoreOwnCloudWrites } = await import('./cloudNotice')
+    ignoreOwnCloudWrites()
     await pushLocalSnapshot()
+    await db.meta.put({ key: 'last-pull-at', value: new Date().toISOString() })
     const { pullCloudData } = await import('./cloudPull')
     const pulled = await pullCloudData()
     await db.meta.put({ key: LAST_SYNC_KEY, value: String(Date.now()) })
@@ -1078,8 +1080,7 @@ async function pushLocalSnapshot(): Promise<void> {
   const users = await db.users.toArray()
   for (const user of users) {
     if (!user.id) continue
-    const { error } = await writeCloudRow('users', userPayload(user))
-    if (error) throw error
+    await pushUserRowNow(user.id)
   }
 }
 
@@ -1087,21 +1088,87 @@ export async function pendingSyncCount(): Promise<number> {
   return db.syncQueue.count()
 }
 
+async function repairLocalTempPassword(user: AppUser): Promise<AppUser> {
+  if (!user.id || !user.debeCambiarPassword || !user.tempPassword) return user
+  if (user.passwordHash && user.passwordSalt && await verifyPin(user.tempPassword, user.passwordSalt, user.passwordHash)) {
+    return user
+  }
+  const passwordSalt = user.passwordSalt || newSalt()
+  const passwordHash = await hashPin(user.tempPassword, passwordSalt)
+  await db.users.update(user.id, { passwordSalt, passwordHash })
+  return { ...user, passwordSalt, passwordHash }
+}
+
 export async function pushUserRowNow(userId: number): Promise<void> {
   const supabase = getSupabase()
   if (!supabase || !isSupabaseConfigured()) return
-  const user = await db.users.get(userId)
-  if (!user?.id) throw new Error('No se encontró el usuario para subirlo a la nube.')
+  const stored = await db.users.get(userId)
+  if (!stored?.id) throw new Error('No se encontró el usuario para subirlo a la nube.')
+  const user = await repairLocalTempPassword(stored)
   const { holdUserCredentials, releaseUserCredentials } = await import('./credentialLock')
-  holdUserCredentials(user.id)
+  holdUserCredentials(user.id!)
+  const { ignoreOwnCloudWrites } = await import('./cloudNotice')
+  ignoreOwnCloudWrites()
   const { error } = await writeCloudRow('users', userPayload(user))
   if (error) throw new Error(formatSyncError(error))
   const negocioId = user.negocioId || (await getNegocioId())
-  let query = supabase.from('users').select('password_hash, password_salt, pin_hash, pin_salt, extra_data, debe_cambiar_password').eq('local_id', user.id)
+  const payload = userPayload(user)
+  const session = await supabase.auth.getSession()
+  const adminSession = Boolean(session.data.session?.user.email)
+  if (adminSession) {
+    const rpc = await supabase.rpc('admin_set_user_login_secrets', {
+      p_username: user.username,
+      p_email: user.email ?? null,
+      p_local_id: user.id,
+      p_password_salt: payload.password_salt,
+      p_password_hash: payload.password_hash,
+      p_pin_salt: payload.pin_salt,
+      p_pin_hash: payload.pin_hash,
+      p_pin_length: payload.pin_length,
+      p_debe_cambiar_password: payload.debe_cambiar_password,
+      p_extra_data: payload.extra_data,
+    })
+    if (rpc.error && rpc.error.code !== 'PGRST202' && !/could not find the function/i.test(rpc.error.message)) {
+      throw new Error(formatSyncError(rpc.error))
+    }
+    const patch = {
+      password_salt: payload.password_salt,
+      password_hash: payload.password_hash,
+      pin_salt: payload.pin_salt,
+      pin_hash: payload.pin_hash,
+      pin_length: payload.pin_length,
+      debe_cambiar_password: payload.debe_cambiar_password,
+      extra_data: payload.extra_data,
+      local_id: user.id,
+      updated_at: new Date().toISOString(),
+    }
+    if (user.username) {
+      let byUsername = supabase.from('users').update(patch).ilike('username', user.username)
+      if (negocioId) byUsername = byUsername.eq('negocio_id', negocioId)
+      const updated = await byUsername.select('id')
+      if (updated.error) throw new Error(formatSyncError(updated.error))
+    }
+    if (user.email) {
+      let byEmail = supabase.from('users').update(patch).ilike('email', user.email)
+      if (negocioId) byEmail = byEmail.eq('negocio_id', negocioId)
+      const updated = await byEmail.select('id')
+      if (updated.error) throw new Error(formatSyncError(updated.error))
+    }
+  }
+  let query = supabase.from('users').select('password_hash, password_salt, pin_hash, pin_salt, extra_data, debe_cambiar_password, username, email, updated_at')
+  if (user.email) query = query.ilike('email', user.email)
+  else query = query.ilike('username', user.username)
   if (negocioId) query = query.eq('negocio_id', negocioId)
-  const remote = await query.maybeSingle()
-  if (remote.error) throw new Error(formatSyncError(remote.error))
-  if (!remote.data) throw new Error('La nube no devolvió el usuario recién guardado.')
+  const remote = await query.order('updated_at', { ascending: false }).limit(1).maybeSingle()
+  if (remote.error && adminSession) throw new Error(formatSyncError(remote.error))
+  if (!remote.data && adminSession) throw new Error('La nube no devolvió el usuario recién guardado.')
+  if (!remote.data) {
+    await db.users.update(user.id!, { syncStatus: 'synced', pendienteSincronizar: false })
+    const queued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === user.id).toArray()
+    await db.syncQueue.bulkDelete(queued.map((item) => item.id!).filter(Boolean))
+    releaseUserCredentials(user.id!)
+    return
+  }
   const extra = remote.data?.extra_data && typeof remote.data.extra_data === 'object' && !Array.isArray(remote.data.extra_data)
     ? remote.data.extra_data as Record<string, unknown>
     : {}
@@ -1109,16 +1176,20 @@ export async function pushUserRowNow(userId: number): Promise<void> {
     || (typeof extra.password_hash === 'string' ? extra.password_hash : '')
   const remoteSalt = (typeof remote.data?.password_salt === 'string' && remote.data.password_salt)
     || (typeof extra.password_salt === 'string' ? extra.password_salt : '')
+  const remoteTemp = typeof extra.temp_password === 'string' ? extra.temp_password : ''
   if (user.passwordHash && remoteHash !== user.passwordHash) {
     throw new Error('La nube no confirmó el hash nuevo de la contraseña.')
   }
   if (user.passwordSalt && remoteSalt && remoteSalt !== user.passwordSalt) {
     throw new Error('La nube no confirmó el salt nuevo de la contraseña.')
   }
-  await db.users.update(user.id, { syncStatus: 'synced', pendienteSincronizar: false })
+  if (user.debeCambiarPassword && user.tempPassword && remoteTemp && remoteTemp !== user.tempPassword) {
+    throw new Error('La nube no confirmó la contraseña temporal nueva.')
+  }
+  await db.users.update(user.id!, { syncStatus: 'synced', pendienteSincronizar: false })
   const queued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === user.id).toArray()
   await db.syncQueue.bulkDelete(queued.map((item) => item.id!).filter(Boolean))
-  releaseUserCredentials(user.id)
+  releaseUserCredentials(user.id!)
 }
 
 export async function pushNewAdminProfile(userId: number): Promise<void> {

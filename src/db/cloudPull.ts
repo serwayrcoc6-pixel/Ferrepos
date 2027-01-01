@@ -1,5 +1,5 @@
 import { getSupabase } from '../lib/supabase'
-import { adminPermissions, PERMISSIONS_VERSION } from '../lib/auth'
+import { adminPermissions, PERMISSIONS_VERSION, verifyPin } from '../lib/auth'
 import type { AppSettings, AppUser, Campaign, CapitalMove, CashMovement, CashShift, Category, Combo, CreditAccount, CreditPayment, Customer, DeliveryPickup, LeaveRequest, Partner, PayrollEmployee, PayrollPayment, Product, Purchase, Quote, Sale, SaleReturn, StaffRole, StockMove, Supplier, SupplierPayment, Warehouse, WarehouseStock, Warranty } from '../types'
 import { ensureCatalog } from './catalog'
 import { db, DEFAULT_SETTINGS, getSettings } from './database'
@@ -152,11 +152,32 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
   const remotePinLength = num(row.pin_length) || num(extra.pin_length)
   const remoteTempPassword = text(extra.temp_password)
   const remoteAccessPin = text(extra.access_pin)
-  const pendingLocal = Boolean(existing && (existing.syncStatus === 'pending' || existing.pendienteSincronizar || userCredentialsHeld(existing.id)))
   const remotePasswordSalt = pickCloudSecret(text(row.password_salt), text(extra.password_salt))
   const remotePasswordHash = pickCloudSecret(text(row.password_hash), text(extra.password_hash))
   const remotePinSaltPicked = pickCloudSecret(text(row.pin_salt), text(extra.pin_salt))
   const remotePinHashPicked = pickCloudSecret(text(row.pin_hash), text(extra.pin_hash))
+  const localTempPassword = existing?.tempPassword || ''
+  const localTempMatches = Boolean(
+    localTempPassword
+    && existing?.passwordHash
+    && existing.passwordSalt
+    && await verifyPin(localTempPassword, existing.passwordSalt, existing.passwordHash),
+  )
+  const remoteTempMatches = Boolean(
+    localTempPassword
+    && remotePasswordHash
+    && remotePasswordSalt
+    && await verifyPin(localTempPassword, remotePasswordSalt, remotePasswordHash),
+  )
+  const keepLocalSecrets = Boolean(
+    existing && (
+      existing.syncStatus === 'pending'
+      || existing.pendienteSincronizar
+      || userCredentialsHeld(existing.id)
+      || (localTempMatches && !remoteTempMatches)
+    ),
+  )
+  const pendingLocal = keepLocalSecrets
   const debeCambiarPassword = pendingLocal ? Boolean(existing?.debeCambiarPassword) : Boolean(row.debe_cambiar_password)
   const record: AppUser = {
     name: text(row.name) || username,

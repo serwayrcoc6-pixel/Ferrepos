@@ -2,7 +2,7 @@ import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import { getNegocioId } from '../lib/negocio'
 import { readEmployeeTicket } from '../lib/employeeCloud'
 import { db } from './database'
-import { clearCloudChanges, countPendingNoticeUploads, markCloudChanges, NOTICE_TABLES } from './cloudNotice'
+import { clearCloudChanges, countPendingNoticeUploads, markCloudChanges, NOTICE_TABLES, ownCloudWritesIgnored } from './cloudNotice'
 import { pullCloudData } from './cloudPull'
 import { syncPending } from './sync'
 
@@ -42,16 +42,13 @@ function schedulePull(table?: string) {
   window.clearTimeout(pullTimer)
   pullTimer = window.setTimeout(() => {
     void (async () => {
-      if (table && NOTICE_TABLES.has(table)) {
+      if (!ownCloudWritesIgnored() && table && NOTICE_TABLES.has(table)) {
         const remote = await detectRemoteChanges().catch(() => false)
         if (remote) markCloudChanges()
       }
-      if (table === 'users') {
-        await pullCloudData().catch(() => undefined)
-        return
-      }
       await pullCloudData().catch(() => undefined)
-      await settleCloudNotice()
+      if (!ownCloudWritesIgnored()) await settleCloudNotice()
+      else clearCloudChanges()
     })()
   }, 250)
 }
@@ -86,16 +83,19 @@ async function detectRemoteChanges(): Promise<boolean> {
 
 async function refreshFromCloud() {
   try {
-    await syncPending()
+    const queued = await db.syncQueue.count()
+    if (queued > 0) await syncPending()
+    else await pullCloudData()
   } catch {
     await pullCloudData().catch(() => undefined)
   }
   try {
-    if (await detectRemoteChanges()) {
+    if (!ownCloudWritesIgnored() && await detectRemoteChanges()) {
       markCloudChanges()
       await pullCloudData().catch(() => undefined)
     }
-    await settleCloudNotice()
+    if (!ownCloudWritesIgnored()) await settleCloudNotice()
+    else clearCloudChanges()
   } catch {
     // El aviso visual se mantiene si la comprobación periódica no puede leer la nube.
   }

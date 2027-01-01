@@ -16,6 +16,21 @@ import type { FreightInfo, PaymentMethod, CreditRules, CapitalKind, AppUser, Cre
 import { checkout, cleanEmail } from './operations'
 import { toStoredImage, type StoredImage } from '../lib/storedImage'
 
+async function localPasswordMatches(user: AppUser | undefined, password: string): Promise<boolean> {
+  if (!user) return false
+  if (user.passwordHash && user.passwordSalt && await verifyPin(password, user.passwordSalt, user.passwordHash)) return true
+  return Boolean(user.debeCambiarPassword && user.tempPassword && user.tempPassword === password)
+}
+
+async function repairLocalTempPassword(user: AppUser): Promise<AppUser> {
+  if (!user.id || !user.debeCambiarPassword || !user.tempPassword) return user
+  if (user.passwordHash && user.passwordSalt && await verifyPin(user.tempPassword, user.passwordSalt, user.passwordHash)) return user
+  const passwordSalt = user.passwordSalt || newSalt()
+  const passwordHash = await hashPin(user.tempPassword, passwordSalt)
+  await db.users.update(user.id, { passwordSalt, passwordHash, syncStatus: 'pending', pendienteSincronizar: true })
+  return { ...user, passwordSalt, passwordHash, syncStatus: 'pending', pendienteSincronizar: true }
+}
+
 async function pushUserCredentialsNow(userId: number): Promise<void> {
   if (!isSupabaseConfigured()) return
   if (!navigator.onLine && !window.ferreposDesktop) {
@@ -549,19 +564,23 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
         local = { ...local, negocioId: remoteNegocio }
       }
     } catch (error) {
-      const localPasswordOk = Boolean(local?.passwordHash && local.passwordSalt && (await verifyPin(password, local.passwordSalt, local.passwordHash)))
+      const localPasswordOk = await localPasswordMatches(local, password)
       if (!localPasswordOk) throw error
       await ensureLocalNegocio()
     }
   } else {
     await ensureLocalNegocio()
   }
-  const localPasswordOk = Boolean(local?.passwordHash && local.passwordSalt && (await verifyPin(password, local.passwordSalt, local.passwordHash)))
+  if (local?.id && local.debeCambiarPassword && local.tempPassword === password) {
+    const repaired = await repairLocalTempPassword(local)
+    local = repaired
+  }
+  const localPasswordOk = await localPasswordMatches(local, password)
   if (!cloudOk && !localPasswordOk) rejectLogin('Usuario, contraseña o PIN incorrecto.')
   if (!local?.active || !local.id) {
     throw new Error(cloudOk ? 'La cuenta entró a la nube, pero no se pudo descargar el perfil de este negocio. Actualiza el esquema de Supabase e inténtalo de nuevo.' : 'Usuario, contraseña o PIN incorrecto.')
   }
-  if (!local.passwordHash || !(await verifyPin(password, local.passwordSalt ?? '', local.passwordHash))) {
+  if (!(await localPasswordMatches(local, password))) {
     rejectLogin(cloudOk ? 'La contraseña no coincide. Si es temporal, cópiala de nuevo desde Usuarios y permisos.' : 'Usuario, contraseña o PIN incorrecto.')
   }
   if (!local.pinHash || !(await verifyPin(pin.trim(), local.pinSalt, local.pinHash))) {

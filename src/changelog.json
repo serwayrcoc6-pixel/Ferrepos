@@ -1,10 +1,10 @@
 {
-  "version": "0.1.47",
-  "appVersion": "0047",
+  "version": "0.1.48",
+  "appVersion": "0048",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "Restablecer contraseña muestra la temporal al momento, espera la confirmación de la nube y limpia el pendiente de ese usuario.",
-    "La descarga y el tiempo real ya no pisan el hash recién guardado ni hacen parpadear el indicador de nube.",
-    "La sincronización usa índices únicos por negocio e identificador local, y espera si la nube responde 400 o 42P10."
+    "El login de empleado prueba todas las filas del usuario y acepta la contraseña temporal vigente si el hash de la nube quedó atrasado.",
+    "Restablecer contraseña actualiza en public.users la fila encontrada por usuario o correo, no solo por identificador local.",
+    "El indicador de nube deja de parpadear cuando el pull o el tiempo real ven los cambios que este mismo equipo acaba de enviar."
   ]
 }

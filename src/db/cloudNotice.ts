@@ -23,6 +23,16 @@ export function clearCloudChanges(): void {
   listeners.forEach((listener) => listener(false))
 }
 
+let ignoreOwnWritesUntil = 0
+
+export function ignoreOwnCloudWrites(ms = 8000): void {
+  ignoreOwnWritesUntil = Date.now() + ms
+}
+
+export function ownCloudWritesIgnored(): boolean {
+  return Date.now() < ignoreOwnWritesUntil
+}
+
 export function subscribeCloudChanges(listener: (pending: boolean) => void): () => void {
   listeners.add(listener)
   listener(pending)
