@@ -28,7 +28,9 @@ export async function hasCloudSession(): Promise<boolean> {
   const supabase = getSupabase()
   if (!supabase) return false
   const { data } = await supabase.auth.getSession()
-  return Boolean(data.session)
+  if (data.session) return true
+  const { readEmployeeTicket } = await import('./employeeCloud')
+  return Boolean(readEmployeeTicket())
 }
 
 export async function getCloudIdentity(): Promise<{ email: string; username: string; name: string; phone: string } | null> {
@@ -88,7 +90,45 @@ export async function signInCloud(login: string, password: string, localEmail?: 
   const email = await resolveCloudEmail(login, localEmail)
   const { data, error } = await supabase.auth.signInWithPassword({ email, password })
   if (error) throw new Error(error.message || 'No se pudo conectar a la nube.')
+  const { clearEmployeeTicket } = await import('./employeeCloud')
+  clearEmployeeTicket()
   return data.user?.email || email
+}
+
+export async function loginEmployeeProfile(identifier: string, password: string, pin: string): Promise<Record<string, unknown>> {
+  const supabase = requireSupabase()
+  const { data, error } = await supabase.rpc('login_employee_profile', {
+    p_identifier: identifier.trim(),
+    p_password: password,
+    p_pin: pin,
+  })
+  if (error) throw new Error(error.message || 'Usuario, contraseña o PIN incorrecto.')
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Usuario, contraseña o PIN incorrecto.')
+  return data as Record<string, unknown>
+}
+
+export async function connectEmployeeCloud(identifier: string, password: string, pin: string): Promise<Record<string, unknown>> {
+  const supabase = requireSupabase()
+  const profile = await loginEmployeeProfile(identifier, password, pin)
+  const { saveEmployeeTicket } = await import('./employeeCloud')
+  saveEmployeeTicket({
+    identifier: identifier.trim(),
+    password,
+    pin,
+    negocioId: typeof profile.negocio_id === 'string' ? profile.negocio_id : undefined,
+  })
+  const anonymous = await supabase.auth.signInAnonymously()
+  if (!anonymous.error) {
+    const claimed = await supabase.rpc('claim_employee_sync', {
+      p_identifier: identifier.trim(),
+      p_password: password,
+      p_pin: pin,
+    })
+    if (!claimed.error && claimed.data && typeof claimed.data === 'object' && !Array.isArray(claimed.data)) {
+      return claimed.data as Record<string, unknown>
+    }
+  }
+  return profile
 }
 
 export function generateTempPassword(): string {

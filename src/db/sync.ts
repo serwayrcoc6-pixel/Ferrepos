@@ -108,10 +108,14 @@ function userPayload(user: AppUser, extras: Record<string, unknown> = {}) {
     pin_salt: user.pinSalt || null,
     pin_hash: user.pinHash || null,
     pin_length: user.pinLength ?? null,
+    password_salt: user.passwordSalt || null,
+    password_hash: user.passwordHash || null,
     debe_cambiar_password: Boolean(user.debeCambiarPassword),
     extra_data: {
       pin_salt: user.pinSalt || null,
       pin_length: user.pinLength ?? null,
+      password_salt: user.passwordSalt || null,
+      password_hash: user.passwordHash || null,
     },
     ...extras,
   }
@@ -430,7 +434,8 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
 
   const supabase = getSupabase()
   const session = supabase ? await supabase.auth.getSession() : null
-  if (!session?.data.session) {
+  const { readEmployeeTicket } = await import('../lib/employeeCloud')
+  if (!session?.data.session && !readEmployeeTicket()) {
     return {
       ok: false,
       skipped: true,
@@ -661,6 +666,237 @@ async function pushLocalSnapshot(): Promise<void> {
       reason: move.reason,
       created_at: new Date(move.createdAt).toISOString(),
     })
+    if (error) throw error
+  }
+  const roles = await db.roles.toArray()
+  for (const role of roles) {
+    if (!role.id) continue
+    const { error } = await writeCloudRow('roles', {
+      local_id: role.id,
+      name: role.name,
+      permissions: role.permissions,
+      updated_at: new Date(role.updatedAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const partners = await db.partners.toArray()
+  for (const partner of partners) {
+    if (!partner.id) continue
+    const { error } = await writeCloudRow('partners', {
+      local_id: partner.id,
+      name: partner.name,
+      percent: partner.percent,
+      reinvest: Boolean(partner.reinvest),
+      active: partner.active,
+      updated_at: new Date(partner.updatedAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const capitalMoves = await db.capitalMoves.toArray()
+  for (const move of capitalMoves) {
+    if (!move.id) continue
+    const { error } = await writeCloudRow('capital_moves', {
+      local_id: move.id,
+      partner_id: move.partnerId,
+      partner_name: move.partnerName,
+      amount: move.amount,
+      kind: move.kind ?? null,
+      purpose: move.purpose ?? null,
+      note: move.note ?? null,
+      period_from: move.periodFrom ?? null,
+      period_to: move.periodTo ?? null,
+      created_at: new Date(move.createdAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const payrollEmployees = await db.payrollEmployees.toArray()
+  for (const employee of payrollEmployees) {
+    if (!employee.id) continue
+    const { error } = await writeCloudRow('payroll_employees', {
+      local_id: employee.id,
+      user_id: employee.userId ?? null,
+      user_name: employee.userName,
+      position: employee.position ?? null,
+      phone: employee.phone ?? null,
+      email: employee.email ?? null,
+      salary: employee.salary,
+      frequency: employee.frequency,
+      weekday: employee.weekday,
+      pay_day: employee.payDay,
+      second_pay_day: employee.secondPayDay,
+      hire_date: employee.hireDate,
+      start_date: employee.startDate,
+      vacation_enabled: employee.vacationEnabled,
+      vacation_days: employee.vacationDays,
+      sales_bonus_enabled: employee.salesBonusEnabled,
+      sales_bonus_mode: employee.salesBonusMode,
+      sales_bonus_value: employee.salesBonusValue,
+      sales_goal: employee.salesGoal,
+      overtime_enabled: employee.overtimeEnabled,
+      overtime_rate: employee.overtimeRate,
+      active: employee.active,
+      updated_at: new Date(employee.updatedAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const payrollPayments = await db.payrollPayments.toArray()
+  for (const payment of payrollPayments) {
+    if (!payment.id) continue
+    const { error } = await writeCloudRow('payroll_payments', {
+      local_id: payment.id,
+      kind: payment.kind,
+      employee_id: payment.employeeId ?? null,
+      user_id: payment.userId ?? null,
+      partner_id: payment.partnerId ?? null,
+      name: payment.name,
+      position: payment.position ?? null,
+      frequency: payment.frequency ?? null,
+      pay_date: payment.payDate,
+      period_from: payment.periodFrom,
+      period_to: payment.periodTo,
+      base: payment.base,
+      sales_total: payment.salesTotal ?? null,
+      sales_bonus: payment.salesBonus,
+      overtime_hours: payment.overtimeHours ?? null,
+      overtime_bonus: payment.overtimeBonus,
+      extra_bonus: payment.extraBonus,
+      deductions: payment.deductions,
+      total: payment.total,
+      method: payment.method,
+      note: payment.note ?? null,
+      reinvested: Boolean(payment.reinvested),
+      paid_by: payment.paidBy,
+      created_at: new Date(payment.createdAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const leaveRequests = await db.leaveRequests.toArray()
+  for (const request of leaveRequests) {
+    if (!request.id) continue
+    const { error } = await writeCloudRow('leave_requests', {
+      local_id: request.id,
+      user_id: request.userId ?? null,
+      employee_id: request.employeeId ?? null,
+      user_name: request.userName,
+      kind: request.kind,
+      date_from: request.from,
+      date_to: request.to,
+      days: request.days,
+      reason: request.reason,
+      status: request.status,
+      reviewed_by: request.reviewedBy ?? null,
+      reviewed_at: request.reviewedAt ? new Date(request.reviewedAt).toISOString() : null,
+      review_note: request.reviewNote ?? null,
+      created_at: new Date(request.createdAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const supplierPayments = await db.supplierPayments.toArray()
+  for (const payment of supplierPayments) {
+    if (!payment.id) continue
+    const { error } = await writeCloudRow('supplier_payments', {
+      local_id: payment.id,
+      supplier_id: payment.supplierId,
+      supplier_name: payment.supplierName,
+      amount: payment.amount,
+      balance_after: payment.balanceAfter,
+      payment_method: payment.paymentMethod ?? null,
+      note: payment.note ?? null,
+      paid_by: payment.paidBy ?? null,
+      shift_id: payment.shiftId ?? null,
+      created_at: new Date(payment.createdAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const combos = await db.combos.toArray()
+  for (const combo of combos) {
+    if (!combo.id) continue
+    const { error } = await writeCloudRow('combos', {
+      local_id: combo.id,
+      name: combo.name,
+      items: combo.items,
+      price: combo.price,
+      kind: combo.kind ?? 'combo',
+      discount_type: combo.discountType ?? null,
+      discount_percent: combo.discountPercent ?? null,
+      starts_at: combo.startsAt,
+      ends_at: combo.endsAt,
+      active: combo.active,
+      updated_at: new Date(combo.updatedAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const warranties = await db.warranties.toArray()
+  for (const warranty of warranties) {
+    if (!warranty.id) continue
+    const { error } = await writeCloudRow('warranties', {
+      local_id: warranty.id,
+      sale_id: warranty.saleId,
+      product_name: warranty.productName,
+      customer_name: warranty.customerName ?? null,
+      status: warranty.status,
+      note: warranty.issue,
+      created_at: new Date(warranty.createdAt).toISOString(),
+      updated_at: new Date(warranty.updatedAt).toISOString(),
+      extra_data: {
+        product_id: warranty.productId,
+        product_name: warranty.productName,
+        qty: warranty.qty,
+        issue: warranty.issue,
+        expires_at: warranty.expiresAt,
+        resolution: warranty.resolution ?? null,
+        created_by: warranty.createdBy ?? null,
+      },
+    })
+    if (error) throw error
+  }
+  const campaigns = await db.campaigns.toArray()
+  for (const campaign of campaigns) {
+    if (!campaign.id) continue
+    const { error } = await writeCloudRow('campaigns', {
+      local_id: campaign.id,
+      title: campaign.title,
+      body: campaign.body,
+      coupon_code: campaign.couponCode ?? null,
+      discount_mode: campaign.discountMode,
+      discount_value: campaign.discountValue,
+      starts_at: campaign.startsAt,
+      ends_at: campaign.endsAt,
+      active: campaign.active,
+      audience: campaign.audience,
+      customer_ids: campaign.customerIds,
+      updated_at: new Date(campaign.updatedAt).toISOString(),
+      extra_data: {
+        store_name: campaign.storeName,
+        show_logo: campaign.showLogo,
+        created_at: campaign.createdAt,
+      },
+    })
+    if (error) throw error
+  }
+  const pickups = await db.deliveryPickups.toArray()
+  for (const pickup of pickups) {
+    if (!pickup.id) continue
+    const { error } = await writeCloudRow('delivery_pickups', {
+      local_id: pickup.id,
+      sale_id: pickup.saleId,
+      customer_name: pickup.productName,
+      status: 'delivered',
+      created_at: new Date(pickup.createdAt).toISOString(),
+      extra_data: {
+        product_id: pickup.productId,
+        product_name: pickup.productName,
+        qty: pickup.qty,
+        received_by: pickup.receivedBy ?? null,
+        delivered_by: pickup.deliveredBy ?? null,
+      },
+    })
+    if (error) throw error
+  }
+  const users = await db.users.toArray()
+  for (const user of users) {
+    if (!user.id) continue
+    const { error } = await writeCloudRow('users', userPayload(user))
     if (error) throw error
   }
 }

@@ -1,6 +1,6 @@
 import { db, enqueueSync, getSettings } from './database'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
-import { claimSyncMembership, cleanPassword, createNegocio, ensureNegocio, fetchLoginProfile, getCloudIdentity, registerNegocioMember, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
+import { claimSyncMembership, cleanPassword, connectEmployeeCloud, createNegocio, ensureNegocio, fetchLoginProfile, getCloudIdentity, registerNegocioMember, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
 import { pullCloudData, upsertCloudUser } from './cloudPull'
 import { getNegocioId, newNegocioId, assertSameNegocio, resolveRemoteNegocio, stampLocalNegocio, ensureLocalNegocio, setNegocioId } from '../lib/negocio'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
@@ -458,14 +458,24 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
   let cloudOk = false
   if (isSupabaseConfigured() && (navigator.onLine || Boolean(window.ferreposDesktop))) {
     try {
-      const email = await signInCloud(login, password, local?.email)
+      let email = ''
+      let profile: Record<string, unknown> | undefined
+      try {
+        email = await signInCloud(login, password, local?.email)
+        profile = await fetchLoginProfile(email, login)
+      } catch (cloudError) {
+        const message = cloudError instanceof Error ? cloudError.message : ''
+        if (!/invalid login credentials|invalid_credentials|email not confirmed/i.test(message) && local?.passwordHash) throw cloudError
+        profile = await connectEmployeeCloud(login, password, pin)
+        email = (typeof profile.email === 'string' && profile.email) || local?.email || login
+      }
       cloudOk = true
       try {
         await claimSyncMembership()
       } catch {
         // El perfil SECURITY DEFINER puede resolver el negocio aunque falle el claim antiguo.
       }
-      const profile = await fetchLoginProfile(email, login)
+      if (!profile) profile = await fetchLoginProfile(email, login)
       if (profile) await upsertCloudUser(profile)
       const remoteNegocio = (typeof profile?.negocio_id === 'string' && profile.negocio_id) || (await resolveRemoteNegocio(email))
       if (remoteNegocio) {

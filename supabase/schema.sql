@@ -2,7 +2,7 @@
 -- Se puede ejecutar más de una vez: crea lo que falte y agrega columnas nuevas.
 -- La app funciona sin Supabase. La sincronización solo acepta una sesión autenticada
 -- cuyo UUID esté en public.sync_members.
--- Los PIN y las contraseñas en texto no se guardan. En users solo viajan hashes del PIN para el acceso multi-dispositivo.
+-- Los PIN y las contraseñas en texto no se guardan. En users viajan hashes del PIN y de la contraseña para el acceso multi-dispositivo.
 
 create extension if not exists "pgcrypto";
 
@@ -243,6 +243,8 @@ alter table public.users add column if not exists pin_salt text;
 alter table public.users add column if not exists pin_hash text;
 alter table public.users add column if not exists pin_length integer;
 alter table public.users add column if not exists debe_cambiar_password boolean not null default false;
+alter table public.users add column if not exists password_salt text;
+alter table public.users add column if not exists password_hash text;
 
 create table if not exists public.roles (
   id uuid primary key default gen_random_uuid(),
@@ -1334,6 +1336,197 @@ declare
   t text;
 begin
   foreach t in array array['categories', 'warehouses', 'warehouse_stocks', 'suppliers', 'partners', 'shifts', 'cash_movements', 'purchases', 'stock_moves']
+  loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    exception when duplicate_object then
+      null;
+    end;
+  end loop;
+end $$;
+
+-- Versión 0037: login de empleado en un dispositivo nuevo sin cuenta de Auth.
+alter table public.users add column if not exists password_salt text;
+alter table public.users add column if not exists password_hash text;
+
+create or replace function public.ferrepos_pbkdf2_sha256(secret text, salt text, iterations integer)
+returns text
+language plpgsql
+immutable
+as $$
+declare
+  block bytea;
+  digest bytea;
+  i integer;
+  j integer;
+  result bytea;
+begin
+  block := decode('00000001', 'hex');
+  digest := hmac(convert_to(salt, 'UTF8') || block, convert_to(secret, 'UTF8'), 'sha256');
+  result := digest;
+  for i in 2..iterations loop
+    digest := hmac(digest, convert_to(secret, 'UTF8'), 'sha256');
+    result := result # digest;
+  end loop;
+  return encode(result, 'hex');
+end;
+$$;
+
+create or replace function public.ferrepos_verify_secret(secret text, salt text, stored text)
+returns boolean
+language plpgsql
+immutable
+as $$
+declare
+  clean text := trim(coalesce(secret, ''));
+  saved text := trim(coalesce(stored, ''));
+  rounds integer;
+begin
+  if clean = '' or saved = '' then
+    return false;
+  end if;
+  if saved ~ '^\d{4}(\d{2})?$' then
+    return saved = clean;
+  end if;
+  if coalesce(salt, '') = '' then
+    return saved = clean;
+  end if;
+  if saved like 'pbkdf2$%' then
+    rounds := split_part(saved, '$', 2)::integer;
+    return saved = ('pbkdf2$' || rounds || '$' || public.ferrepos_pbkdf2_sha256(clean, salt, rounds));
+  end if;
+  return saved = encode(digest(convert_to(salt || ':' || clean, 'UTF8'), 'sha256'), 'hex');
+end;
+$$;
+
+create or replace function public.login_employee_profile(p_identifier text, p_password text, p_pin text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  profile public.users%rowtype;
+  assigned uuid;
+  password_salt text;
+  password_hash text;
+  pin_salt text;
+  pin_hash text;
+begin
+  if trim(coalesce(p_identifier, '')) = '' or coalesce(p_password, '') = '' or coalesce(p_pin, '') = '' then
+    raise exception 'Usuario, contraseña o PIN incorrecto.';
+  end if;
+  select * into profile
+  from public.users
+  where active is not false
+    and (
+      lower(username) = lower(trim(p_identifier))
+      or (email is not null and lower(email) = lower(trim(p_identifier)))
+    )
+  order by primary_admin desc
+  limit 1;
+  if profile.id is null then
+    raise exception 'Usuario, contraseña o PIN incorrecto.';
+  end if;
+  password_salt := coalesce(profile.password_salt, profile.extra_data ->> 'password_salt', '');
+  password_hash := coalesce(profile.password_hash, profile.extra_data ->> 'password_hash', '');
+  pin_salt := coalesce(profile.pin_salt, profile.extra_data ->> 'pin_salt', '');
+  pin_hash := coalesce(profile.pin_hash, '');
+  if not public.ferrepos_verify_secret(p_password, password_salt, password_hash) then
+    raise exception 'Usuario, contraseña o PIN incorrecto.';
+  end if;
+  if not public.ferrepos_verify_secret(p_pin, pin_salt, pin_hash) then
+    raise exception 'Usuario, contraseña o PIN incorrecto.';
+  end if;
+  assigned := profile.negocio_id;
+  return (to_jsonb(profile) - 'password_hash' - 'password_salt')
+    || jsonb_build_object(
+      'negocio_id', assigned,
+      'password_salt', password_salt,
+      'password_hash', password_hash
+    );
+end;
+$$;
+
+create or replace function public.claim_employee_sync(p_identifier text, p_password text, p_pin text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  profile jsonb;
+  assigned uuid;
+  correo text;
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para sincronizar.';
+  end if;
+  profile := public.login_employee_profile(p_identifier, p_password, p_pin);
+  assigned := nullif(profile ->> 'negocio_id', '')::uuid;
+  correo := profile ->> 'email';
+  if assigned is null then
+    raise exception 'El empleado no tiene un negocio asignado.';
+  end if;
+  insert into public.sync_members (user_id, negocio_id) values (auth.uid(), assigned)
+  on conflict (user_id) do update set negocio_id = excluded.negocio_id;
+  insert into public.negocio_miembros (user_id, negocio_id, email) values (auth.uid(), assigned, correo)
+  on conflict (user_id) do update set negocio_id = excluded.negocio_id, email = excluded.email;
+  return profile;
+end;
+$$;
+
+create or replace function public.pull_negocio_rows(p_table text, p_identifier text, p_password text, p_pin text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  profile jsonb;
+  assigned uuid;
+  allowed text[] := array[
+    'products', 'sales', 'credits', 'credit_payments', 'customers', 'quotes', 'returns',
+    'users', 'roles', 'partners', 'capital_moves',
+    'payroll_employees', 'payroll_payments', 'leave_requests',
+    'delivery_zones', 'vehicles', 'delivery_pickups',
+    'suppliers', 'purchases', 'supplier_payments', 'shifts', 'cash_movements',
+    'categories', 'warehouses', 'warehouse_stocks', 'stock_moves',
+    'combos', 'warranties', 'campaigns', 'settings'
+  ];
+  result jsonb;
+begin
+  if not (p_table = any(allowed)) then
+    raise exception 'Tabla no permitida.';
+  end if;
+  profile := public.login_employee_profile(p_identifier, p_password, p_pin);
+  assigned := nullif(profile ->> 'negocio_id', '')::uuid;
+  execute format(
+    'select coalesce(jsonb_agg(to_jsonb(t)), ''[]''::jsonb) from public.%I t where t.negocio_id is null or t.negocio_id = $1',
+    p_table
+  ) into result using assigned;
+  return coalesce(result, '[]'::jsonb);
+end;
+$$;
+
+revoke all on function public.ferrepos_pbkdf2_sha256(text, text, integer) from public;
+revoke all on function public.ferrepos_verify_secret(text, text, text) from public;
+revoke all on function public.login_employee_profile(text, text, text) from public;
+revoke all on function public.claim_employee_sync(text, text, text) from public;
+revoke all on function public.pull_negocio_rows(text, text, text, text) from public;
+grant execute on function public.login_employee_profile(text, text, text) to anon, authenticated;
+grant execute on function public.claim_employee_sync(text, text, text) to authenticated;
+grant execute on function public.pull_negocio_rows(text, text, text, text) to anon, authenticated;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'roles', 'capital_moves', 'payroll_employees', 'payroll_payments', 'leave_requests',
+    'delivery_zones', 'vehicles', 'delivery_pickups', 'supplier_payments',
+    'combos', 'warranties', 'campaigns', 'users', 'settings'
+  ]
   loop
     begin
       execute format('alter publication supabase_realtime add table public.%I', t);

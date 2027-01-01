@@ -1,6 +1,6 @@
 import { getSupabase } from '../lib/supabase'
 import { adminPermissions, PERMISSIONS_VERSION } from '../lib/auth'
-import type { AppSettings, AppUser, CashMovement, CashShift, Category, CreditAccount, CreditPayment, Customer, Partner, Product, Purchase, Quote, Sale, SaleReturn, StockMove, Supplier, Warehouse, WarehouseStock } from '../types'
+import type { AppSettings, AppUser, Campaign, CapitalMove, CashMovement, CashShift, Category, Combo, CreditAccount, CreditPayment, Customer, DeliveryPickup, LeaveRequest, Partner, PayrollEmployee, PayrollPayment, Product, Purchase, Quote, Sale, SaleReturn, StaffRole, StockMove, Supplier, SupplierPayment, Warehouse, WarehouseStock, Warranty } from '../types'
 import { ensureCatalog } from './catalog'
 import { db, DEFAULT_SETTINGS, getSettings } from './database'
 import { ensureLocalNegocio, getNegocioId, resolveRemoteNegocio, setNegocioId } from '../lib/negocio'
@@ -11,6 +11,7 @@ import { normalizeSettings } from '../lib/settings'
 import { recordWasPurged, saleWasPurged } from './salesArchive'
 import { cleanupDuplicateSales, saleFingerprint } from './saleDuplicates'
 import { beginCloudPull, currentPullRun, endCloudPull, setPullRun } from './syncLock'
+import { readEmployeeTicket } from '../lib/employeeCloud'
 
 type Row = Record<string, unknown>
 
@@ -46,6 +47,24 @@ async function mergedStock(productId: number, remoteStock: number): Promise<numb
 async function fetchTable(table: string): Promise<Row[]> {
   const supabase = getSupabase()
   if (!supabase) return []
+  const session = await supabase.auth.getSession()
+  const ticket = readEmployeeTicket()
+  if (ticket) {
+    const rpc = await supabase.rpc('pull_negocio_rows', {
+      p_table: table,
+      p_identifier: ticket.identifier,
+      p_password: ticket.password,
+      p_pin: ticket.pin,
+    })
+    if (!rpc.error) {
+      const data = typeof rpc.data === 'string' ? JSON.parse(rpc.data) as unknown : rpc.data
+      return Array.isArray(data) ? data as Row[] : []
+    }
+    if (rpc.error.code !== 'PGRST202' && !/could not find the function/i.test(rpc.error.message) && !session.data.session) {
+      throw rpc.error
+    }
+  }
+  if (!session.data.session) return []
   let negocioId = await getNegocioId()
   if (!negocioId) {
     negocioId = await resolveRemoteNegocio()
@@ -128,8 +147,8 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
   const record: AppUser = {
     name: text(row.name) || username,
     username,
-    pinSalt: existing?.pinSalt || remotePinSalt,
-    pinHash: existing?.pinHash || remotePinHash,
+    pinSalt: remotePinSalt || existing?.pinSalt || '',
+    pinHash: remotePinHash || existing?.pinHash || '',
     pinLength: existing?.pinLength ?? (remotePinLength === 6 ? 6 : remotePinLength === 4 ? 4 : undefined),
     needsLocalPin: !(existing?.pinHash || remotePinHash),
     debeCambiarPassword: Boolean(row.debe_cambiar_password),
@@ -149,8 +168,8 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     active: row.active !== false,
     createdAt: existing?.createdAt ?? stamp(row.created_at),
     syncStatus: 'synced',
-    passwordSalt: existing?.passwordSalt,
-    passwordHash: existing?.passwordHash,
+    passwordSalt: text(row.password_salt) || text(extra.password_salt) || existing?.passwordSalt || undefined,
+    passwordHash: text(row.password_hash) || text(extra.password_hash) || existing?.passwordHash || undefined,
     photo: await toStoredImage(existing?.photo),
   }
   if (existing?.id) {
@@ -198,7 +217,7 @@ async function pullCloudDataNow(): Promise<number> {
     return 0
   }
   const session = await supabase.auth.getSession()
-  if (!session.data.session) {
+  if (!session.data.session && !readEmployeeTicket()) {
     await cleanupDuplicateSales()
     return 0
   }
@@ -632,6 +651,223 @@ async function pullCloudDataNow(): Promise<number> {
     pulled += 1
   }
 
+  const roles = await fetchTable('roles')
+  for (const row of roles) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: StaffRole = {
+      name: text(row.name) || 'Rol',
+      permissions: Array.isArray(row.permissions) ? row.permissions as StaffRole['permissions'] : [],
+      updatedAt: stamp(row.updated_at),
+    }
+    await putByLocalId(db.roles, localId, record)
+    pulled += 1
+  }
+
+  const capitalMoves = await fetchTable('capital_moves')
+  for (const row of capitalMoves) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: CapitalMove = {
+      partnerId: num(row.partner_id),
+      partnerName: text(row.partner_name) || 'Socio',
+      amount: num(row.amount),
+      kind: (text(row.kind) || undefined) as CapitalMove['kind'],
+      purpose: text(row.purpose) || undefined,
+      note: text(row.note) || undefined,
+      periodFrom: text(row.period_from) || undefined,
+      periodTo: text(row.period_to) || undefined,
+      createdAt: stamp(row.created_at),
+      syncStatus: 'synced',
+    }
+    await putByLocalId(db.capitalMoves, localId, record)
+    pulled += 1
+  }
+
+  const payrollEmployees = await fetchTable('payroll_employees')
+  for (const row of payrollEmployees) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: PayrollEmployee = {
+      userId: row.user_id == null ? undefined : num(row.user_id),
+      userName: text(row.user_name) || 'Empleado',
+      position: text(row.position) || undefined,
+      phone: text(row.phone) || undefined,
+      email: text(row.email) || undefined,
+      salary: num(row.salary),
+      frequency: (text(row.frequency) || 'monthly') as PayrollEmployee['frequency'],
+      weekday: num(row.weekday, 1),
+      payDay: num(row.pay_day, 1),
+      secondPayDay: num(row.second_pay_day, 15),
+      hireDate: text(row.hire_date),
+      startDate: text(row.start_date),
+      vacationEnabled: Boolean(row.vacation_enabled),
+      vacationDays: num(row.vacation_days),
+      salesBonusEnabled: Boolean(row.sales_bonus_enabled),
+      salesBonusMode: text(row.sales_bonus_mode) === 'goal' ? 'goal' : 'percent',
+      salesBonusValue: num(row.sales_bonus_value),
+      salesGoal: num(row.sales_goal),
+      overtimeEnabled: Boolean(row.overtime_enabled),
+      overtimeRate: num(row.overtime_rate),
+      active: row.active !== false,
+      updatedAt: stamp(row.updated_at),
+    }
+    await putByLocalId(db.payrollEmployees, localId, record)
+    pulled += 1
+  }
+
+  const payrollPayments = await fetchTable('payroll_payments')
+  for (const row of payrollPayments) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: PayrollPayment = {
+      kind: text(row.kind) === 'partner' ? 'partner' : 'employee',
+      employeeId: row.employee_id == null ? undefined : num(row.employee_id),
+      userId: row.user_id == null ? undefined : num(row.user_id),
+      partnerId: row.partner_id == null ? undefined : num(row.partner_id),
+      name: text(row.name) || 'Pago',
+      position: text(row.position) || undefined,
+      frequency: (text(row.frequency) || undefined) as PayrollPayment['frequency'],
+      payDate: text(row.pay_date),
+      periodFrom: text(row.period_from),
+      periodTo: text(row.period_to),
+      base: num(row.base),
+      salesTotal: row.sales_total == null ? undefined : num(row.sales_total),
+      salesBonus: num(row.sales_bonus),
+      overtimeHours: row.overtime_hours == null ? undefined : num(row.overtime_hours),
+      overtimeBonus: num(row.overtime_bonus),
+      extraBonus: num(row.extra_bonus),
+      deductions: num(row.deductions),
+      total: num(row.total),
+      method: (text(row.method) || 'cash') as PayrollPayment['method'],
+      note: text(row.note) || undefined,
+      reinvested: Boolean(row.reinvested) || undefined,
+      paidBy: text(row.paid_by) || '',
+      createdAt: stamp(row.created_at),
+    }
+    await putByLocalId(db.payrollPayments, localId, record)
+    pulled += 1
+  }
+
+  const leaveRequests = await fetchTable('leave_requests')
+  for (const row of leaveRequests) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: LeaveRequest = {
+      userId: row.user_id == null ? undefined : num(row.user_id),
+      employeeId: row.employee_id == null ? undefined : num(row.employee_id),
+      userName: text(row.user_name) || 'Empleado',
+      kind: (text(row.kind) || 'leave') as LeaveRequest['kind'],
+      from: text(row.date_from),
+      to: text(row.date_to),
+      days: num(row.days),
+      reason: text(row.reason),
+      status: (text(row.status) || 'pending') as LeaveRequest['status'],
+      reviewedBy: text(row.reviewed_by) || undefined,
+      reviewedAt: row.reviewed_at ? stamp(row.reviewed_at) : undefined,
+      reviewNote: text(row.review_note) || undefined,
+      createdAt: stamp(row.created_at),
+    }
+    await putByLocalId(db.leaveRequests, localId, record)
+    pulled += 1
+  }
+
+  const supplierPayments = await fetchTable('supplier_payments')
+  for (const row of supplierPayments) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: SupplierPayment = {
+      supplierId: num(row.supplier_id),
+      supplierName: text(row.supplier_name) || 'Proveedor',
+      amount: num(row.amount),
+      balanceAfter: num(row.balance_after),
+      paymentMethod: (text(row.payment_method) || undefined) as SupplierPayment['paymentMethod'],
+      note: text(row.note) || undefined,
+      paidBy: text(row.paid_by) || undefined,
+      shiftId: row.shift_id == null ? undefined : num(row.shift_id),
+      createdAt: stamp(row.created_at),
+      syncStatus: 'synced',
+    }
+    await putByLocalId(db.supplierPayments, localId, record)
+    pulled += 1
+  }
+
+  const combos = await fetchTable('combos')
+  for (const row of combos) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: Combo = {
+      name: text(row.name) || 'Combo',
+      items: Array.isArray(row.items) ? row.items as Combo['items'] : [],
+      price: num(row.price),
+      kind: text(row.kind) === 'product' ? 'product' : 'combo',
+      discountType: text(row.discount_type) === 'percent' ? 'percent' : text(row.discount_type) === 'fixed' ? 'fixed' : undefined,
+      discountPercent: row.discount_percent == null ? undefined : num(row.discount_percent),
+      startsAt: text(row.starts_at),
+      endsAt: text(row.ends_at),
+      active: row.active !== false,
+      updatedAt: stamp(row.updated_at),
+    }
+    await putByLocalId(db.combos, localId, record)
+    pulled += 1
+  }
+
+  const warranties = await fetchTable('warranties')
+  for (const row of warranties) {
+    const localId = num(row.local_id, 0) || undefined
+    const extra = extraDataOf(row)
+    const record: Warranty = {
+      saleId: num(row.sale_id),
+      productId: num(extra.product_id),
+      productName: text(row.product_name) || text(extra.product_name) || 'Producto',
+      customerName: text(row.customer_name) || undefined,
+      qty: num(extra.qty, 1),
+      issue: text(extra.issue) || text(row.note),
+      expiresAt: extra.expires_at == null ? stamp(row.created_at) : num(extra.expires_at),
+      status: (text(row.status) || 'open') as Warranty['status'],
+      resolution: text(extra.resolution) || undefined,
+      createdBy: text(extra.created_by) || undefined,
+      createdAt: stamp(row.created_at),
+      updatedAt: stamp(row.updated_at),
+    }
+    await putByLocalId(db.warranties, localId, record)
+    pulled += 1
+  }
+
+  const campaigns = await fetchTable('campaigns')
+  for (const row of campaigns) {
+    const localId = num(row.local_id, 0) || undefined
+    const extra = extraDataOf(row)
+    const record: Campaign = {
+      storeName: text(extra.store_name) || '',
+      showLogo: Boolean(extra.show_logo),
+      title: text(row.title) || 'Campaña',
+      body: text(row.body),
+      couponCode: text(row.coupon_code) || undefined,
+      discountMode: text(row.discount_mode) === 'percent' ? 'percent' : 'amount',
+      discountValue: num(row.discount_value),
+      startsAt: text(row.starts_at),
+      endsAt: text(row.ends_at),
+      active: row.active !== false,
+      audience: text(row.audience) === 'selected' ? 'selected' : 'all',
+      customerIds: Array.isArray(row.customer_ids) ? row.customer_ids.map((item) => num(item)) : [],
+      createdAt: stamp(extra.created_at, stamp(row.updated_at)),
+      updatedAt: stamp(row.updated_at),
+    }
+    await putByLocalId(db.campaigns, localId, record)
+    pulled += 1
+  }
+
+  const pickups = await fetchTable('delivery_pickups')
+  for (const row of pickups) {
+    const localId = num(row.local_id, 0) || undefined
+    const extra = extraDataOf(row)
+    const record: DeliveryPickup = {
+      saleId: num(row.sale_id),
+      productId: num(extra.product_id),
+      productName: text(extra.product_name) || text(row.customer_name) || 'Entrega',
+      qty: num(extra.qty, 1),
+      receivedBy: text(extra.received_by) || undefined,
+      deliveredBy: text(extra.delivered_by) || undefined,
+      createdAt: stamp(row.created_at),
+    }
+    await putByLocalId(db.deliveryPickups, localId, record)
+    pulled += 1
+  }
+
   const settingsRows = await fetchTable('settings')
   const negocioId = await getNegocioId()
   const remoteSettings = settingsRows.find((row) => text(row.negocio_id) === negocioId) ?? settingsRows.find((row) => text(row.id) === negocioId) ?? settingsRows.find((row) => text(row.id) === 'main') ?? settingsRows[0]
@@ -701,6 +937,10 @@ async function pullCloudDataNow(): Promise<number> {
 
   await ensureCatalog()
   await cleanupDuplicateSales()
+  const { db: database } = await import('./database')
+  await database.meta.put({ key: 'last-pull-at', value: new Date().toISOString() })
+  const { clearCloudChanges } = await import('./cloudNotice')
+  clearCloudChanges()
   return pulled
 }
 
@@ -708,7 +948,8 @@ export async function pushStoreSettings(): Promise<void> {
   const supabase = getSupabase()
   if (!supabase) return
   const session = await supabase.auth.getSession()
-  if (!session.data.session) return
+  const { readEmployeeTicket } = await import('../lib/employeeCloud')
+  if (!session.data.session && !readEmployeeTicket()) return
   const settings = await getSettings()
   if (!settings.negocioId && !settings.storeName && !settings.storeAddress && !settings.storePhone) return
   const negocioId = settings.negocioId || (await getNegocioId())

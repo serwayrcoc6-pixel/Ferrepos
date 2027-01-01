@@ -37,7 +37,7 @@ export const CLOUD_TABLE_COLUMNS: Record<string, readonly string[]> = {
   users: [
     'id', 'local_id', 'name', 'username', 'role', 'role_id', 'role_name', 'primary_admin', 'permissions',
     'extra_role_ids', 'phone', 'address', 'email', 'email_notifications', 'active', 'created_at',
-    'pin_salt', 'pin_hash', 'pin_length', 'debe_cambiar_password', ...TENANT_COLUMNS,
+    'pin_salt', 'pin_hash', 'pin_length', 'password_salt', 'password_hash', 'debe_cambiar_password', ...TENANT_COLUMNS,
   ],
   roles: ['id', 'local_id', 'name', 'permissions', ...TENANT_COLUMNS],
   partners: ['id', 'local_id', 'name', 'percent', 'reinvest', 'active', ...TENANT_COLUMNS],
