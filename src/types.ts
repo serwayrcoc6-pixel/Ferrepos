@@ -432,6 +432,7 @@ export interface Sale {
   cod?: CodInfo
   syncStatus: SyncStatus
   remoteId?: string
+  uid?: string
   negocioId?: string
   pendienteSincronizar?: boolean
 }

@@ -478,6 +478,7 @@ export async function checkout(input: CheckoutInput): Promise<Sale> {
       }
 
       const sale: Sale = {
+        uid: crypto.randomUUID(),
         createdAt: Date.now(),
         shiftId: shift.id,
         cashierId: input.cashierId,

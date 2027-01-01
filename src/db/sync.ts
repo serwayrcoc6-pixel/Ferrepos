@@ -5,6 +5,7 @@ import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser, CreditAccount, Product, Sale } from '../types'
 import { writeCloudRow } from './cloudWrite'
 import { storedImageToBlob } from '../lib/storedImage'
+import { isPullingFromCloud } from './syncLock'
 
 export interface SyncResult {
   ok: boolean
@@ -82,6 +83,7 @@ function salePayload(sale: Sale) {
       secondary_total: sale.secondaryTotal ?? null,
       delivery_at: sale.deliveryAt ?? null,
       delivered_at: sale.deliveredAt ?? null,
+      sale_uid: sale.uid ?? sale.remoteId ?? null,
     },
   }
 }
@@ -227,11 +229,13 @@ async function pushQueueItem(itemId: number): Promise<void> {
       await db.syncQueue.delete(itemId)
       return
     }
-    const written = await writeCloudRow('sales', salePayload(sale))
+    const payload = { ...salePayload(sale), ...(sale.remoteId ? { id: sale.remoteId } : {}) }
+    const written = await writeCloudRow('sales', payload, sale.remoteId ? { onConflict: ['id'] } : { onConflict: ['negocio_id,local_id', 'local_id'] })
     if (written.error) throw written.error
     await db.sales.update(sale.id!, {
       syncStatus: 'synced',
       pendienteSincronizar: false,
+      uid: sale.uid || (typeof written.data?.id === 'string' ? written.data.id : sale.remoteId),
       remoteId: typeof written.data?.id === 'string' ? written.data.id : sale.remoteId,
     })
   }
@@ -399,6 +403,9 @@ let forced = false
 
 export async function syncPending(options: { shouldContinue?: () => boolean } = {}): Promise<SyncResult> {
   assertSignedIn()
+  if (isPullingFromCloud()) {
+    return { ok: true, skipped: true, pushed: 0, message: 'Descarga en curso. El envío espera a que termine.' }
+  }
   if (!options.shouldContinue) forced = true
   if (!syncRun) syncRun = runSync(options.shouldContinue).finally(() => { syncRun = null; forced = false })
   return syncRun
@@ -439,6 +446,9 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
 
   for (const item of queue) {
     if (!item.id) continue
+    if (isPullingFromCloud()) {
+      return { ok: true, skipped: true, pushed, message: 'Descarga en curso. El envío espera a que termine.' }
+    }
     if (shouldContinue) {
       await new Promise((resolve) => setTimeout(resolve, 0))
       if (!forced && !shouldContinue()) return { ok: true, skipped: false, paused: true, pushed, message: `Sincronización en pausa mientras se usa la caja. Se enviaron ${pushed} cambios.` }
@@ -457,6 +467,9 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
   }
 
   try {
+    if (isPullingFromCloud()) {
+      return { ok: true, skipped: true, pushed, message: 'Descarga en curso. El envío espera a que termine.' }
+    }
     await pushLocalSnapshot()
     const { pullCloudData } = await import('./cloudPull')
     const pulled = await pullCloudData()
@@ -483,6 +496,10 @@ export function flushCloudSoon(): void {
   if (typeof window === 'undefined') return
   window.clearTimeout(flushTimer)
   flushTimer = window.setTimeout(() => {
+    if (isPullingFromCloud()) {
+      flushCloudSoon()
+      return
+    }
     void syncPending().catch(() => undefined)
   }, 350)
 }
@@ -546,7 +563,8 @@ async function pushLocalSnapshot(): Promise<void> {
   const sales = await db.sales.toArray()
   for (const sale of sales) {
     if (!sale.id || sale.syncStatus === 'pending') continue
-    const { error } = await writeCloudRow('sales', salePayload(sale))
+    const payload = { ...salePayload(sale), ...(sale.remoteId ? { id: sale.remoteId } : {}) }
+    const { error } = await writeCloudRow('sales', payload, sale.remoteId ? { onConflict: ['id'] } : { onConflict: ['negocio_id,local_id', 'local_id'] })
     if (error) throw error
   }
   const shifts = await db.shifts.toArray()

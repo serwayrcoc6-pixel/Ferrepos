@@ -351,10 +351,10 @@ export function AppShell() {
                 >
                   <Menu className="h-5 w-5" />
                 </button>
-                <div className="flex min-w-0 items-center gap-2 md:hidden">
+                <button type="button" onClick={() => navigate('/')} className="flex min-w-0 items-center gap-2 text-left md:hidden" aria-label="Ir a Resumen">
                   <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
                   <p className="truncate text-sm font-semibold">{settings?.storeName ?? 'Ferretería'}</p>
-                </div>
+                </button>
                 <div className="hidden items-center gap-2 md:flex">
                   <Boxes className="h-4 w-4 text-cyan-300" />
                   <span className="text-sm text-slate-300">{shift ? 'Turno abierto' : 'Caja cerrada'}</span>
@@ -466,10 +466,10 @@ export function AppShell() {
         <div className={`fixed inset-0 z-40 bg-black/70 ${posMode ? '' : 'md:hidden'}`} onClick={() => setMenuOpen(false)}>
           <div className="panel-solid flex h-full w-[84%] max-w-xs flex-col p-4" onClick={(event) => event.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
-              <div className="flex min-w-0 items-center gap-2">
+              <button type="button" onClick={() => { setMenuOpen(false); navigate('/') }} className="flex min-w-0 items-center gap-2 text-left" aria-label="Ir a Resumen">
                 <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
                 <p className="truncate font-semibold">{settings?.storeName ?? 'FerrePOS'}</p>
-              </div>
+              </button>
               <button type="button" onClick={() => setMenuOpen(false)} className="rounded-full bg-white/10 p-2" aria-label="Cerrar menú">
                 <X className="h-4 w-4" />
               </button>

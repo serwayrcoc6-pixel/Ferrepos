@@ -9,6 +9,8 @@ import { writeCloudRow } from './cloudWrite'
 import { storedImageToBlob, toStoredImage, type StoredImage } from '../lib/storedImage'
 import { normalizeSettings } from '../lib/settings'
 import { recordWasPurged, saleWasPurged } from './salesArchive'
+import { cleanupDuplicateSales, saleFingerprint } from './saleDuplicates'
+import { beginCloudPull, currentPullRun, endCloudPull, setPullRun } from './syncLock'
 
 type Row = Record<string, unknown>
 
@@ -178,10 +180,28 @@ async function putByLocalId<T extends { id?: number }>(
 }
 
 export async function pullCloudData(): Promise<number> {
+  const active = currentPullRun()
+  if (active) return active as Promise<number>
+  beginCloudPull()
+  const run = pullCloudDataNow().finally(() => {
+    endCloudPull()
+    setPullRun(null)
+  })
+  setPullRun(run)
+  return run
+}
+
+async function pullCloudDataNow(): Promise<number> {
   const supabase = getSupabase()
-  if (!supabase) return 0
+  if (!supabase) {
+    await cleanupDuplicateSales()
+    return 0
+  }
   const session = await supabase.auth.getSession()
-  if (!session.data.session) return 0
+  if (!session.data.session) {
+    await cleanupDuplicateSales()
+    return 0
+  }
   await ensureLocalNegocio()
   if (!(await getNegocioId())) {
     const remote = await resolveRemoteNegocio()
@@ -318,7 +338,9 @@ export async function pullCloudData(): Promise<number> {
   const sales = await fetchTable('sales')
   for (const row of sales) {
     const localId = num(row.local_id, 0) || undefined
+    const extra = extraDataOf(row)
     const record: Sale = {
+      uid: text(extra.sale_uid) || text(row.id) || undefined,
       createdAt: stamp(row.created_at),
       shiftId: row.shift_id == null ? undefined : num(row.shift_id),
       cashierId: row.cashier_id == null ? undefined : num(row.cashier_id),
@@ -356,12 +378,17 @@ export async function pullCloudData(): Promise<number> {
       remoteId: text(row.id) || undefined,
     }
     if (await saleWasPurged(record.createdAt)) continue
+    const byUid = record.uid ? await db.sales.filter((sale) => sale.uid === record.uid || sale.remoteId === record.uid).first() : undefined
     const byRemote = record.remoteId ? await db.sales.filter((sale) => sale.remoteId === record.remoteId).first() : undefined
     const byLocal = localId ? await db.sales.get(localId) : undefined
-    const existing = byRemote ?? (byLocal && byLocal.createdAt === record.createdAt && byLocal.total === record.total ? byLocal : undefined)
+    const byPrint = await db.sales.filter((sale) => saleFingerprint(sale) === saleFingerprint(record)).first()
+    const localMatch = byLocal && (byLocal.uid === record.uid || byLocal.remoteId === record.remoteId || (byLocal.createdAt === record.createdAt && byLocal.total === record.total) || saleFingerprint(byLocal) === saleFingerprint(record)) ? byLocal : undefined
+    const existing = byUid ?? byRemote ?? localMatch ?? byPrint
     if (existing?.syncStatus === 'pending' || existing?.pendienteSincronizar) continue
-    if (existing?.id) await db.sales.put({ ...record, id: existing.id, negocioId: text(row.negocio_id) || undefined, pendienteSincronizar: false })
-    else await db.sales.add({ ...record, negocioId: text(row.negocio_id) || undefined, pendienteSincronizar: false })
+    const nextId = existing?.id ?? (localId && !(await db.sales.get(localId)) ? localId : undefined)
+    const next = { ...record, uid: existing?.uid || record.uid, negocioId: text(row.negocio_id) || undefined, pendienteSincronizar: false }
+    if (nextId) await db.sales.put({ ...next, id: nextId })
+    else await db.sales.put(next)
     pulled += 1
   }
 
@@ -673,6 +700,7 @@ export async function pullCloudData(): Promise<number> {
   }
 
   await ensureCatalog()
+  await cleanupDuplicateSales()
   return pulled
 }
 
