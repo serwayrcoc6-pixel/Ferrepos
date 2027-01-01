@@ -1,3 +1,4 @@
+import { getDeviceId } from '../lib/deviceId'
 import { getNegocioId } from '../lib/negocio'
 import { readEmployeeTicket } from '../lib/employeeCloud'
 import { getSupabase } from '../lib/supabase'
@@ -40,8 +41,13 @@ function rememberUnsupportedConflict(table: string, onConflict: string): void {
 export async function stampTenant(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
   const negocioId = await getNegocioId()
   if (!negocioId) return payload
+  const extra = payload.extra_data && typeof payload.extra_data === 'object' && !Array.isArray(payload.extra_data)
+    ? { ...(payload.extra_data as Record<string, unknown>) }
+    : {}
+  extra.device_id = getDeviceId()
   return {
     ...payload,
+    extra_data: extra,
     negocio_id: negocioId,
     pendiente_sincronizar: false,
     updated_at: payload.updated_at ?? new Date().toISOString(),

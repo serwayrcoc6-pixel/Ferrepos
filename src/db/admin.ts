@@ -31,7 +31,7 @@ async function repairLocalTempPassword(user: AppUser): Promise<AppUser> {
   return { ...user, passwordSalt, passwordHash, syncStatus: 'pending', pendienteSincronizar: true }
 }
 
-async function pushUserCredentialsNow(userId: number): Promise<void> {
+async function pushUserCredentialsNow(userId: number, secrets?: { password?: string | null; pin?: string | null }): Promise<void> {
   if (!isSupabaseConfigured()) return
   if (!navigator.onLine && !window.ferreposDesktop) {
     throw new Error('Conéctate a internet para subir la contraseña y el PIN a la nube.')
@@ -39,7 +39,7 @@ async function pushUserCredentialsNow(userId: number): Promise<void> {
   const { holdUserCredentials } = await import('./credentialLock')
   holdUserCredentials(userId)
   const { pushUserRowNow } = await import('./sync')
-  await pushUserRowNow(userId)
+  await pushUserRowNow(userId, secrets)
   const user = await db.users.get(userId)
   const stillQueued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === userId).count()
   if (stillQueued > 0 || user?.syncStatus === 'pending' || user?.pendienteSincronizar) {
@@ -437,7 +437,7 @@ export async function saveUser(input: ContactInfo & {
     }
     await db.users.put({ ...next, photo: await toStoredImage(next.photo) })
     try {
-      await pushUserCredentialsNow(input.id)
+      await pushUserCredentialsNow(input.id, { pin: input.pin?.trim() || current.accessPin })
     } catch (error) {
       await enqueueSync('users', input.id, 'upsert')
       throw error
@@ -485,7 +485,7 @@ export async function saveUser(input: ContactInfo & {
     syncStatus: 'pending',
   })
   try {
-    await pushUserCredentialsNow(id)
+    await pushUserCredentialsNow(id, { password, pin })
   } catch (error) {
     await enqueueSync('users', id, 'upsert')
     throw error
@@ -501,6 +501,7 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
   if (!login || !password) throw new Error('Escribe tu usuario o correo, la contraseña y el PIN.')
   let local = await findLocalUserByLogin(login)
   let cloudOk = false
+  let employeeVerified = false
   if (isSupabaseConfigured() && (navigator.onLine || Boolean(window.ferreposDesktop))) {
     try {
       let email = ''
@@ -510,6 +511,7 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
         profile = await fetchLoginProfile(email, login)
       } catch {
         profile = await connectEmployeeCloud(login, password, pin)
+        employeeVerified = true
         email = (typeof profile.email === 'string' && profile.email) || local?.email || login
       }
       cloudOk = true
@@ -549,10 +551,10 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
         const pinSalt = pickSecret(profile.pin_salt, extra.pin_salt)
         const passwordHash = pickSecret(profile.password_hash, extra.password_hash)
         const passwordSalt = pickSecret(profile.password_salt, extra.password_salt)
-        if (pinHash && !local.pinHash) patch.pinHash = pinHash
-        if (pinSalt && !local.pinSalt) patch.pinSalt = pinSalt
-        if (passwordHash && !local.passwordHash) patch.passwordHash = passwordHash
-        if (passwordSalt && !local.passwordSalt) patch.passwordSalt = passwordSalt
+        if (passwordHash) patch.passwordHash = passwordHash
+        if (passwordSalt) patch.passwordSalt = passwordSalt
+        if (pinHash) patch.pinHash = pinHash
+        if (pinSalt) patch.pinSalt = pinSalt
         if (typeof profile.debe_cambiar_password === 'boolean') patch.debeCambiarPassword = profile.debe_cambiar_password
         if (Object.keys(patch).length) {
           await db.users.update(local.id, patch)
@@ -580,10 +582,10 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
   if (!local?.active || !local.id) {
     throw new Error(cloudOk ? 'La cuenta entró a la nube, pero no se pudo descargar el perfil de este negocio. Actualiza el esquema de Supabase e inténtalo de nuevo.' : 'Usuario, contraseña o PIN incorrecto.')
   }
-  if (!(await localPasswordMatches(local, password))) {
+  if (!employeeVerified && !(await localPasswordMatches(local, password))) {
     rejectLogin(cloudOk ? 'La contraseña no coincide. Si es temporal, cópiala de nuevo desde Usuarios y permisos.' : 'Usuario, contraseña o PIN incorrecto.')
   }
-  if (!local.pinHash || !(await verifyPin(pin.trim(), local.pinSalt, local.pinHash))) {
+  if (!employeeVerified && (!local.pinHash || !(await verifyPin(pin.trim(), local.pinSalt, local.pinHash)))) {
     rejectLogin('El PIN no coincide. Pide al administrador que lo restablezca en Usuarios y permisos.')
   }
   if (!local.passwordHash) {
@@ -624,7 +626,7 @@ export async function completePasswordChange(userId: number, password: string, c
     syncStatus: 'pending',
   })
   await enqueueSync('users', user.id, 'upsert')
-  await pushUserCredentialsNow(user.id)
+  await pushUserCredentialsNow(user.id, { password: clean, pin: current.accessPin })
   const { updateEmployeeTicketPassword } = await import('../lib/employeeCloud')
   updateEmployeeTicketPassword(clean)
   const next = await db.users.get(user.id)
@@ -707,7 +709,7 @@ export async function resetUserPassword(
   })
   await hooks?.onLocalSaved?.(password)
   try {
-    await pushUserCredentialsNow(current.id)
+    await pushUserCredentialsNow(current.id, { password, pin: current.accessPin })
   } catch (error) {
     await enqueueSync('users', current.id, 'upsert')
     throw error
@@ -761,7 +763,7 @@ export async function resetUserPin(id: number, newPin: string): Promise<void> {
     pendienteSincronizar: true,
   })
   try {
-    await pushUserCredentialsNow(current.id)
+    await pushUserCredentialsNow(current.id, { pin, password: current.tempPassword })
   } catch (error) {
     await enqueueSync('users', current.id, 'upsert')
     throw error

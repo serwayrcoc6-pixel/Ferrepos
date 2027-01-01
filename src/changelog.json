@@ -1,10 +1,11 @@
 {
-  "version": "0.1.48",
-  "appVersion": "0048",
+  "version": "0.1.49",
+  "appVersion": "0049",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "El login de empleado prueba todas las filas del usuario y acepta la contraseña temporal vigente si el hash de la nube quedó atrasado.",
-    "Restablecer contraseña actualiza en public.users la fila encontrada por usuario o correo, no solo por identificador local.",
-    "El indicador de nube deja de parpadear cuando el pull o el tiempo real ven los cambios que este mismo equipo acaba de enviar."
+    "La contraseña y el PIN del empleado se guardan y se verifican con bcrypt en PostgreSQL, la misma función al restablecer y al iniciar sesión.",
+    "Crear o restablecer un empleado llama de inmediato a admin_set_user_login_secrets y muestra el error si la nube no confirma el acceso.",
+    "Si el acceso con correo falla, el login de empleado usa siempre login_employee_profile, también en un dispositivo nuevo.",
+    "El botón de nube permanece en En línea cuando no hay pendientes locales e ignora los avisos del propio dispositivo y de metadatos."
   ]
 }

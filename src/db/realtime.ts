@@ -1,8 +1,8 @@
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
+import { getDeviceId } from '../lib/deviceId'
 import { getNegocioId } from '../lib/negocio'
-import { readEmployeeTicket } from '../lib/employeeCloud'
 import { db } from './database'
-import { clearCloudChanges, countPendingNoticeUploads, markCloudChanges, NOTICE_TABLES, ownCloudWritesIgnored } from './cloudNotice'
+import { clearCloudChanges, countPendingNoticeUploads, markCloudChanges } from './cloudNotice'
 import { pullCloudData } from './cloudPull'
 import { syncPending } from './sync'
 
@@ -14,6 +14,8 @@ const REALTIME_TABLES = [
   'combos', 'warranties', 'campaigns',
 ]
 
+const METADATA_KEYS = new Set(['updated_at', 'last_seen', 'heartbeat', 'pendiente_sincronizar', 'device_id'])
+
 let channelName = ''
 let stop: (() => void) | null = null
 let pullTimer: number | undefined
@@ -24,14 +26,31 @@ function cloudReachable(): boolean {
   return navigator.onLine || Boolean(window.ferreposDesktop)
 }
 
+function extraDeviceId(row: Record<string, unknown> | null | undefined): string {
+  const extra = row?.extra_data
+  if (!extra || typeof extra !== 'object' || Array.isArray(extra)) return ''
+  const value = (extra as Record<string, unknown>).device_id
+  return typeof value === 'string' ? value : ''
+}
+
+function metadataOnly(payload: { eventType?: string; new?: Record<string, unknown>; old?: Record<string, unknown> }): boolean {
+  if (payload.eventType !== 'UPDATE' || !payload.new || !payload.old) return false
+  const keys = new Set([...Object.keys(payload.new), ...Object.keys(payload.old)])
+  for (const key of keys) {
+    if (METADATA_KEYS.has(key)) continue
+    if (JSON.stringify(payload.new[key] ?? null) !== JSON.stringify(payload.old[key] ?? null)) return false
+  }
+  return true
+}
+
+function ownDeviceEvent(payload: { new?: Record<string, unknown>; old?: Record<string, unknown> }): boolean {
+  const deviceId = getDeviceId()
+  return extraDeviceId(payload.new) === deviceId || extraDeviceId(payload.old) === deviceId
+}
+
 async function settleCloudNotice(): Promise<void> {
   const uploads = await countPendingNoticeUploads()
   if (uploads > 0) {
-    markCloudChanges()
-    return
-  }
-  const remote = await detectRemoteChanges().catch(() => false)
-  if (remote) {
     markCloudChanges()
     return
   }
@@ -42,43 +61,11 @@ function schedulePull(table?: string) {
   window.clearTimeout(pullTimer)
   pullTimer = window.setTimeout(() => {
     void (async () => {
-      if (!ownCloudWritesIgnored() && table && NOTICE_TABLES.has(table)) {
-        const remote = await detectRemoteChanges().catch(() => false)
-        if (remote) markCloudChanges()
-      }
       await pullCloudData().catch(() => undefined)
-      if (!ownCloudWritesIgnored()) await settleCloudNotice()
-      else clearCloudChanges()
+      await settleCloudNotice()
     })()
   }, 250)
-}
-
-async function detectRemoteChanges(): Promise<boolean> {
-  const supabase = getSupabase()
-  if (!supabase) return false
-  const last = await db.meta.get('last-pull-at')
-  const since = typeof last?.value === 'string' && last.value ? last.value : new Date(0).toISOString()
-  const negocioId = await getNegocioId()
-  if (negocioId) {
-    let readable = true
-    for (const table of NOTICE_TABLES) {
-      const page = await supabase.from(table).select('updated_at').eq('negocio_id', negocioId).gt('updated_at', since).limit(1)
-      if (page.error) {
-        readable = false
-        break
-      }
-      if ((page.data?.length ?? 0) > 0) return true
-    }
-    if (readable) return false
-  }
-  const ticket = readEmployeeTicket()
-  const rpc = await supabase.rpc('check_negocio_updates', {
-    p_since: since,
-    p_identifier: ticket?.identifier ?? null,
-    p_password: ticket?.password ?? null,
-    p_pin: ticket?.pin ?? null,
-  })
-  return !rpc.error && rpc.data === true
+  void table
 }
 
 async function refreshFromCloud() {
@@ -90,14 +77,9 @@ async function refreshFromCloud() {
     await pullCloudData().catch(() => undefined)
   }
   try {
-    if (!ownCloudWritesIgnored() && await detectRemoteChanges()) {
-      markCloudChanges()
-      await pullCloudData().catch(() => undefined)
-    }
-    if (!ownCloudWritesIgnored()) await settleCloudNotice()
-    else clearCloudChanges()
+    await settleCloudNotice()
   } catch {
-    // El aviso visual se mantiene si la comprobación periódica no puede leer la nube.
+    // El botón permanece en En línea si no hay pendientes locales.
   }
 }
 
@@ -116,7 +98,9 @@ export function startRealtimeSync(): () => void {
     channelName = negocioId
     let channel = supabase.channel(`negocio-${negocioId}`)
     for (const table of REALTIME_TABLES) {
-      channel = channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `negocio_id=eq.${negocioId}` }, () => {
+      channel = channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `negocio_id=eq.${negocioId}` }, (payload) => {
+        const change = payload as { eventType?: string; new?: Record<string, unknown>; old?: Record<string, unknown> }
+        if (ownDeviceEvent(change) || metadataOnly(change)) return
         schedulePull(table)
       })
     }

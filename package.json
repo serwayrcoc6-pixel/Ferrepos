@@ -1,7 +1,7 @@
 {
   "name": "ferrepos",
   "private": true,
-  "version": "0.1.48",
+  "version": "0.1.49",
   "description": "Punto de venta e inventario para ferretería.",
   "author": "FerrePOS",
   "type": "module",
@@ -20,6 +20,7 @@
   "dependencies": {
     "@emailjs/browser": "^5.0.3",
     "@supabase/supabase-js": "^2.121.0",
+    "bcryptjs": "^3.0.3",
     "browser-image-compression": "^2.0.2",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",

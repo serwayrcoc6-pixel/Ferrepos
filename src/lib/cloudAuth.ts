@@ -95,6 +95,39 @@ export async function signInCloud(login: string, password: string, localEmail?: 
   return data.user?.email || email
 }
 
+export async function setUserLoginSecrets(input: {
+  username: string
+  email?: string | null
+  localId: number
+  password?: string | null
+  pin?: string | null
+  pinLength?: number | null
+  debeCambiarPassword: boolean
+}): Promise<Record<string, unknown>> {
+  const supabase = requireSupabase()
+  const { data, error } = await supabase.rpc('admin_set_user_login_secrets', {
+    p_username: input.username,
+    p_email: input.email ?? null,
+    p_local_id: input.localId,
+    p_password: input.password?.trim() || null,
+    p_pin: input.pin?.trim() || null,
+    p_pin_length: input.pinLength ?? null,
+    p_debe_cambiar_password: input.debeCambiarPassword,
+    p_extra_data: {},
+  })
+  if (error) {
+    if (error.code === 'PGRST202' || /could not find the function/i.test(error.message)) {
+      throw new Error('Falta actualizar el esquema de Supabase para guardar la contraseña del empleado. Ejecuta el SQL de la versión 0049.')
+    }
+    throw new Error(error.message || 'No se pudo guardar la contraseña y el PIN en la nube.')
+  }
+  const profile = typeof data === 'string' ? JSON.parse(data) as unknown : data
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+    throw new Error('La nube no confirmó el acceso del empleado.')
+  }
+  return profile as Record<string, unknown>
+}
+
 export async function loginEmployeeProfile(identifier: string, password: string, pin: string): Promise<Record<string, unknown>> {
   const supabase = requireSupabase()
   const { data, error } = await supabase.rpc('login_employee_profile', {

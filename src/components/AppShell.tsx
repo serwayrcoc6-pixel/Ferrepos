@@ -40,7 +40,7 @@ import { useSession } from '../context/SessionContext'
 import { db, getOpenShift, getSettings } from '../db/database'
 import { syncNow } from '../db/sync'
 import { startRealtimeSync } from '../db/realtime'
-import { clearCloudChanges, cloudChangesPending, countPendingNoticeUploads, subscribeCloudChanges } from '../db/cloudNotice'
+import { clearCloudChanges, countPendingNoticeUploads } from '../db/cloudNotice'
 import { startAutoBackup } from '../db/autoBackup'
 import { useOnline } from '../hooks/useOnline'
 import { commandForKey, dispatchCommand, keyCombo, macroSettings, queueCommand, shortcutFor } from '../lib/macros'
@@ -130,7 +130,6 @@ export function AppShell() {
   const shift = useLiveQuery(() => getOpenShift())
   const [syncMessage, setSyncMessage] = useState('')
   const [syncing, setSyncing] = useState(false)
-  const [cloudChanges, setCloudChanges] = useState(cloudChangesPending())
   const [cloudAuthOpen, setCloudAuthOpen] = useState(false)
   const [exitNotice, setExitNotice] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -198,7 +197,6 @@ export function AppShell() {
 
   useEffect(() => startAutoBackup((result) => setSyncMessage(result.message), () => setExitNotice(true)), [])
   useEffect(() => startRealtimeSync(), [])
-  useEffect(() => subscribeCloudChanges(setCloudChanges), [])
   useEffect(() => startMailNotifications(), [])
 
   const macrosOn = settings?.modules?.macros !== false
@@ -264,7 +262,7 @@ export function AppShell() {
   }
 
   const pendingCount = pending ?? 0
-  const needsSync = pendingCount > 0 || cloudChanges
+  const needsSync = pendingCount > 0
   const statusLabel = !online
     ? 'Sin internet'
     : isSupabaseConfigured()

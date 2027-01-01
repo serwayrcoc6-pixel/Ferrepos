@@ -1,3 +1,4 @@
+import { compare } from 'bcryptjs'
 import type { AppUser, Permission } from '../types'
 import { ALL_PERMISSIONS, PERMISSION_TREE } from '../types'
 
@@ -30,10 +31,15 @@ export async function hashPin(pin: string, salt: string): Promise<string> {
   return `pbkdf2$${PIN_ITERATIONS}$${toHex(bits)}`
 }
 
+export function isBcryptHash(stored?: string | null): boolean {
+  return /^\$2[aby]\$/.test((stored ?? '').trim())
+}
+
 export async function verifyPin(pin: string, salt: string, stored: string): Promise<boolean> {
   const clean = pin.trim()
   const saved = stored.trim()
   if (!saved) return false
+  if (isBcryptHash(saved)) return compare(clean, saved)
   if (/^\d{4}(\d{2})?$/.test(saved)) return saved === clean
   if (!salt) return saved === clean
   if (saved.toLowerCase().startsWith('pbkdf2$')) {
