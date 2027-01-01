@@ -113,6 +113,7 @@ function userPayload(user: AppUser, extras: Record<string, unknown> = {}) {
     debe_cambiar_password: Boolean(user.debeCambiarPassword),
     extra_data: {
       pin_salt: user.pinSalt || null,
+      pin_hash: user.pinHash || null,
       pin_length: user.pinLength ?? null,
       password_salt: user.passwordSalt || null,
       password_hash: user.passwordHash || null,
@@ -563,6 +564,114 @@ async function pushLocalSnapshot(): Promise<void> {
       warehouse_id: stock.warehouseId,
       qty: stock.qty,
       updated_at: new Date(stock.updatedAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const customers = await db.customers.toArray()
+  for (const customer of customers) {
+    if (!customer.id) continue
+    const { error } = await writeCloudRow('customers', {
+      local_id: customer.id,
+      name: customer.name,
+      phone: customer.phone ?? null,
+      address: customer.address ?? null,
+      email: customer.email ?? null,
+      tax_id: customer.taxId ?? null,
+      points: customer.points,
+      points_expire_at: customer.pointsExpireAt ?? null,
+      store_credit: customer.storeCredit ?? 0,
+      credit_terms: customer.creditTerms ?? null,
+      credit_limit: customer.creditLimit ?? null,
+      updated_at: new Date(customer.updatedAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const credits = await db.credits.toArray()
+  for (const credit of credits) {
+    if (!credit.id) continue
+    const { error } = await writeCloudRow('credits', creditPayload(credit), { onConflict: ['negocio_id,customer_name', 'customer_name'] })
+    if (error) throw error
+  }
+  const creditPayments = await db.creditPayments.toArray()
+  for (const payment of creditPayments) {
+    if (!payment.id) continue
+    const { error } = await writeCloudRow('credit_payments', {
+      local_id: payment.id,
+      customer_id: payment.customerId ?? null,
+      customer_name: payment.customerName,
+      amount: payment.amount,
+      note: payment.note ?? null,
+      shift_id: payment.shiftId ?? null,
+      payment_method: payment.paymentMethod ?? 'cash',
+      balance_before: payment.balanceBefore ?? null,
+      balance_after: payment.balanceAfter ?? null,
+      cashier_name: payment.cashierName ?? null,
+      created_at: new Date(payment.createdAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const quotes = await db.quotes.toArray()
+  for (const quote of quotes) {
+    if (!quote.id) continue
+    const { error } = await writeCloudRow('quotes', {
+      local_id: quote.id,
+      customer_id: quote.customerId ?? null,
+      customer_name: quote.customerName,
+      customer_phone: quote.customerPhone ?? null,
+      customer_address: quote.customerAddress ?? null,
+      customer_tax_id: quote.customerTaxId ?? null,
+      seller_name: quote.sellerName ?? null,
+      created_at: new Date(quote.createdAt).toISOString(),
+      items: quote.items,
+      subtotal: quote.subtotal,
+      discount_amount: quote.discountAmount,
+      tax_amount: quote.taxAmount,
+      tax_rate: quote.taxRate ?? null,
+      tax_mode: quote.taxMode ?? null,
+      total: quote.total,
+      status: quote.status,
+      sale_id: quote.saleId ?? null,
+      note: quote.note ?? null,
+      delivery_mode: quote.deliveryMode ?? null,
+      delivery_fee: quote.deliveryFee ?? null,
+      freight: quote.freight ?? null,
+      show_tax_in_pdf: quote.showTaxInPdf !== false,
+      cod: Boolean(quote.cod),
+    })
+    if (error) throw error
+  }
+  const returns = await db.returns.toArray()
+  for (const itemReturn of returns) {
+    if (!itemReturn.id) continue
+    const { error } = await writeCloudRow('returns', {
+      local_id: itemReturn.id,
+      sale_id: itemReturn.saleId,
+      shift_id: itemReturn.shiftId ?? null,
+      cashier_name: itemReturn.cashierName ?? null,
+      customer_name: itemReturn.customerName ?? null,
+      customer_id: itemReturn.customerId ?? null,
+      items: itemReturn.items,
+      total: itemReturn.total,
+      refund_method: itemReturn.refundMethod,
+      reason: itemReturn.reason ?? null,
+      condition: itemReturn.condition ?? null,
+      destination: itemReturn.destination ?? null,
+      created_at: new Date(itemReturn.createdAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const suppliers = await db.suppliers.toArray()
+  for (const supplier of suppliers) {
+    if (!supplier.id) continue
+    const { error } = await writeCloudRow('suppliers', {
+      local_id: supplier.id,
+      name: supplier.name,
+      phone: supplier.phone ?? null,
+      address: supplier.address ?? null,
+      email: supplier.email ?? null,
+      freight_cost: supplier.freightCost ?? 0,
+      balance: supplier.balance,
+      updated_at: new Date(supplier.updatedAt).toISOString(),
     })
     if (error) throw error
   }

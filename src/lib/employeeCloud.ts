@@ -8,12 +8,14 @@ export interface EmployeeCloudTicket {
 }
 
 export function saveEmployeeTicket(ticket: EmployeeCloudTicket): void {
-  sessionStorage.setItem(KEY, JSON.stringify(ticket))
+  const raw = JSON.stringify(ticket)
+  sessionStorage.setItem(KEY, raw)
+  localStorage.setItem(KEY, raw)
 }
 
 export function readEmployeeTicket(): EmployeeCloudTicket | null {
   try {
-    const raw = sessionStorage.getItem(KEY)
+    const raw = sessionStorage.getItem(KEY) || localStorage.getItem(KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as EmployeeCloudTicket
     if (!parsed.identifier || !parsed.password || !parsed.pin) return null
@@ -23,6 +25,13 @@ export function readEmployeeTicket(): EmployeeCloudTicket | null {
   }
 }
 
+export function updateEmployeeTicketPassword(password: string): void {
+  const current = readEmployeeTicket()
+  if (!current || !password) return
+  saveEmployeeTicket({ ...current, password })
+}
+
 export function clearEmployeeTicket(): void {
   sessionStorage.removeItem(KEY)
+  localStorage.removeItem(KEY)
 }

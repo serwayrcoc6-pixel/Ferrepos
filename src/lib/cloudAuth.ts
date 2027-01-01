@@ -103,8 +103,9 @@ export async function loginEmployeeProfile(identifier: string, password: string,
     p_pin: pin,
   })
   if (error) throw new Error(error.message || 'Usuario, contraseña o PIN incorrecto.')
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Usuario, contraseña o PIN incorrecto.')
-  return data as Record<string, unknown>
+  const profile = typeof data === 'string' ? JSON.parse(data) as unknown : data
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) throw new Error('Usuario, contraseña o PIN incorrecto.')
+  return profile as Record<string, unknown>
 }
 
 export async function connectEmployeeCloud(identifier: string, password: string, pin: string): Promise<Record<string, unknown>> {
@@ -238,6 +239,8 @@ export async function registerNegocioMember(negocioId: string, email: string): P
 }
 
 export async function signOutCloud(): Promise<void> {
+  const { clearEmployeeTicket } = await import('./employeeCloud')
+  clearEmployeeTicket()
   const supabase = getSupabase()
   if (!supabase) return
   const { error } = await supabase.auth.signOut()

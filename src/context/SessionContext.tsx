@@ -154,6 +154,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         sessionStorage.removeItem(ROLE_KEY)
         setRoleKey('')
         setLocked(false)
+        void import('../lib/employeeCloud').then(({ clearEmployeeTicket }) => clearEmployeeTicket())
         void endSession().then(() => setUserId(null))
       },
       lock: () => {

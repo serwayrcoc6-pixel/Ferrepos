@@ -1,4 +1,5 @@
 import { getNegocioId } from '../lib/negocio'
+import { readEmployeeTicket } from '../lib/employeeCloud'
 import { getSupabase } from '../lib/supabase'
 import { missingCloudColumn, sanitizeCloudPayload, stripMissingCloudColumn } from './cloudColumns'
 
@@ -31,11 +32,46 @@ export async function writeCloudRow(
   let current = sanitizeCloudPayload(table, await stampTenant(payload))
   const conflicts = options.onConflict ?? ['negocio_id,local_id', 'local_id']
   let lastError: CloudError = null
+  const ticket = readEmployeeTicket()
+  const session = await supabase.auth.getSession()
 
   const withoutDropped = (row: Record<string, unknown>) => {
     const next = { ...row }
     for (const column of dropped) delete next[column]
     return next
+  }
+
+  const writeEmployeeRow = async () => {
+    if (!ticket) return null
+    const rpc = await supabase.rpc('push_negocio_row', {
+      p_table: table,
+      p_row: current,
+      p_identifier: ticket.identifier,
+      p_password: ticket.password,
+      p_pin: ticket.pin,
+    })
+    if (!rpc.error) {
+      const data = typeof rpc.data === 'string' ? JSON.parse(rpc.data) as Record<string, unknown> : rpc.data
+      return { data: data && typeof data === 'object' && !Array.isArray(data) ? data as Record<string, unknown> : null, error: null }
+    }
+    return { data: null, error: rpc.error }
+  }
+
+  if (ticket && !session.data.session) {
+    for (let attempt = 0; attempt < 24; attempt += 1) {
+      current = withoutDropped(current)
+      const written = await writeEmployeeRow()
+      if (written && !written.error) return written
+      lastError = written?.error ?? { message: 'No se pudo enviar el cambio del empleado.' }
+      if (!isSchemaMiss(lastError)) return { data: null, error: lastError }
+      const column = missingCloudColumn(lastError)
+      if (!column) return { data: null, error: lastError }
+      dropped.add(column)
+      const stripped = stripMissingCloudColumn(table, current, column)
+      if (!stripped) return { data: null, error: lastError }
+      current = withoutDropped(sanitizeCloudPayload(table, stripped))
+    }
+    return { data: null, error: lastError }
   }
 
   for (let attempt = 0; attempt < 24; attempt += 1) {
@@ -55,7 +91,13 @@ export async function writeCloudRow(
       }
     }
 
-    if (!isSchemaMiss(lastError)) return { data: null, error: lastError }
+    if (!isSchemaMiss(lastError)) {
+      if (ticket && (lastError?.code === '42501' || /row-level security|permission denied|JWT/i.test(`${lastError?.message ?? ''} ${lastError?.details ?? ''}`))) {
+        const written = await writeEmployeeRow()
+        if (written) return written
+      }
+      return { data: null, error: lastError }
+    }
     const column = missingCloudColumn(lastError)
     if (!column) return { data: null, error: lastError }
     dropped.add(column)

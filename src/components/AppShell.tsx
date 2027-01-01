@@ -40,6 +40,7 @@ import { useSession } from '../context/SessionContext'
 import { db, getOpenShift, getSettings } from '../db/database'
 import { syncNow } from '../db/sync'
 import { startRealtimeSync } from '../db/realtime'
+import { clearCloudChanges, cloudChangesPending, subscribeCloudChanges } from '../db/cloudNotice'
 import { startAutoBackup } from '../db/autoBackup'
 import { useOnline } from '../hooks/useOnline'
 import { commandForKey, dispatchCommand, keyCombo, macroSettings, queueCommand, shortcutFor } from '../lib/macros'
@@ -129,6 +130,7 @@ export function AppShell() {
   const shift = useLiveQuery(() => getOpenShift())
   const [syncMessage, setSyncMessage] = useState('')
   const [syncing, setSyncing] = useState(false)
+  const [cloudChanges, setCloudChanges] = useState(cloudChangesPending())
   const [cloudAuthOpen, setCloudAuthOpen] = useState(false)
   const [exitNotice, setExitNotice] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -196,6 +198,7 @@ export function AppShell() {
 
   useEffect(() => startAutoBackup((result) => setSyncMessage(result.message), () => setExitNotice(true)), [])
   useEffect(() => startRealtimeSync(), [])
+  useEffect(() => subscribeCloudChanges(setCloudChanges), [])
   useEffect(() => startMailNotifications(), [])
 
   const macrosOn = settings?.modules?.macros !== false
@@ -251,6 +254,7 @@ export function AppShell() {
     setSyncMessage('Sincronizando...')
     try {
       const result = await syncNow()
+      if (result.ok) clearCloudChanges()
       setSyncMessage(result.message)
     } catch (error) {
       setSyncMessage(error instanceof Error ? error.message : 'No se pudo sincronizar.')
@@ -261,11 +265,13 @@ export function AppShell() {
 
   const statusLabel = !online
     ? 'Sin internet'
-    : isSupabaseConfigured()
-      ? pending
-        ? `${pending} por sincronizar`
-        : 'En línea'
-      : 'Modo local'
+    : cloudChanges
+      ? 'Cambios en nube'
+      : isSupabaseConfigured()
+        ? pending
+          ? `${pending} por sincronizar`
+          : 'En línea'
+        : 'Modo local'
 
   const nav = (
     <nav className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
@@ -394,14 +400,14 @@ export function AppShell() {
               type="button"
               onClick={() => void handleSync()}
               disabled={syncing}
-              title={syncMessage || 'Sincronizar'}
-              aria-label={`${statusLabel}. Sincronizar`}
-              className="flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-2 text-xs text-slate-300 disabled:opacity-60 sm:gap-2 sm:px-3"
+              title={cloudChanges ? 'Cambios en nube · Tocar para sincronizar' : (syncMessage || 'Sincronizar')}
+              aria-label={cloudChanges ? 'Cambios en nube · Tocar para sincronizar' : `${statusLabel}. Sincronizar`}
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-2 text-xs disabled:opacity-60 sm:gap-2 sm:px-3 ${cloudChanges ? 'bg-amber-300 font-semibold text-slate-950 shadow-[0_0_0_2px_rgba(252,211,77,0.55)]' : 'bg-white/5 text-slate-300'}`}
             >
-              {online ? <Wifi className="h-4 w-4 text-cyan-300" /> : <WifiOff className="h-4 w-4 text-orange-300" />}
-              <span className="hidden lg:inline">{statusLabel}</span>
+              {online ? <Wifi className={`h-4 w-4 ${cloudChanges ? 'text-slate-950' : 'text-cyan-300'}`} /> : <WifiOff className="h-4 w-4 text-orange-300" />}
+              <span className={cloudChanges ? 'inline' : 'hidden lg:inline'}>{statusLabel}</span>
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span className="hidden xl:inline">{syncing ? 'Sincronizando...' : 'Sincronizar'}</span>
+              <span className={cloudChanges ? 'inline' : 'hidden xl:inline'}>{syncing ? 'Sincronizando...' : cloudChanges ? 'Cambios en nube · Tocar para sincronizar' : 'Sincronizar'}</span>
             </button>
             <button
               type="button"

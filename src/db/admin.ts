@@ -543,6 +543,8 @@ export async function completePasswordChange(userId: number, password: string, c
     syncStatus: 'pending',
   })
   await enqueueSync('users', user.id, 'upsert')
+  const { updateEmployeeTicketPassword } = await import('../lib/employeeCloud')
+  updateEmployeeTicketPassword(clean)
   const next = await db.users.get(user.id)
   if (!next) throw new Error('No se pudo guardar la nueva contraseña.')
   return next

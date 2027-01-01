@@ -939,8 +939,6 @@ async function pullCloudDataNow(): Promise<number> {
   await cleanupDuplicateSales()
   const { db: database } = await import('./database')
   await database.meta.put({ key: 'last-pull-at', value: new Date().toISOString() })
-  const { clearCloudChanges } = await import('./cloudNotice')
-  clearCloudChanges()
   return pulled
 }
 

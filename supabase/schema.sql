@@ -1358,7 +1358,6 @@ declare
   block bytea;
   digest bytea;
   i integer;
-  j integer;
   result bytea;
 begin
   block := decode('00000001', 'hex');
@@ -1404,6 +1403,7 @@ returns jsonb
 language plpgsql
 security definer
 set search_path = public
+set statement_timeout = '20s'
 as $$
 declare
   profile public.users%rowtype;
@@ -1431,7 +1431,7 @@ begin
   password_salt := coalesce(profile.password_salt, profile.extra_data ->> 'password_salt', '');
   password_hash := coalesce(profile.password_hash, profile.extra_data ->> 'password_hash', '');
   pin_salt := coalesce(profile.pin_salt, profile.extra_data ->> 'pin_salt', '');
-  pin_hash := coalesce(profile.pin_hash, '');
+  pin_hash := coalesce(profile.pin_hash, profile.extra_data ->> 'pin_hash', '');
   if not public.ferrepos_verify_secret(p_password, password_salt, password_hash) then
     raise exception 'Usuario, contraseña o PIN incorrecto.';
   end if;
@@ -1509,14 +1509,116 @@ begin
 end;
 $$;
 
+create or replace function public.push_negocio_row(p_table text, p_row jsonb, p_identifier text, p_password text, p_pin text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  profile jsonb;
+  assigned uuid;
+  allowed text[] := array[
+    'products', 'sales', 'credits', 'credit_payments', 'customers', 'quotes', 'returns',
+    'users', 'roles', 'partners', 'capital_moves',
+    'payroll_employees', 'payroll_payments', 'leave_requests',
+    'delivery_zones', 'vehicles', 'delivery_pickups',
+    'suppliers', 'purchases', 'supplier_payments', 'shifts', 'cash_movements',
+    'categories', 'warehouses', 'warehouse_stocks', 'stock_moves',
+    'combos', 'warranties', 'campaigns', 'settings'
+  ];
+  payload jsonb;
+  local_id bigint;
+  saved jsonb;
+begin
+  if not (p_table = any(allowed)) then
+    raise exception 'Tabla no permitida.';
+  end if;
+  profile := public.login_employee_profile(p_identifier, p_password, p_pin);
+  assigned := nullif(profile ->> 'negocio_id', '')::uuid;
+  if assigned is null then
+    raise exception 'El empleado no tiene un negocio asignado.';
+  end if;
+  payload := coalesce(p_row, '{}'::jsonb) || jsonb_build_object('negocio_id', assigned, 'pendiente_sincronizar', false, 'updated_at', now());
+  if p_table = 'settings' then
+    payload := payload || jsonb_build_object('id', coalesce(nullif(payload ->> 'id', ''), assigned::text));
+    delete from public.settings where id = payload ->> 'id' or negocio_id = assigned;
+    insert into public.settings select * from jsonb_populate_record(null::public.settings, payload)
+    returning to_jsonb(public.settings.*) into saved;
+    return coalesce(saved, payload);
+  end if;
+  local_id := nullif(payload ->> 'local_id', '')::bigint;
+  if local_id is not null then
+    execute format('delete from public.%I where negocio_id = $1 and local_id = $2', p_table) using assigned, local_id;
+  end if;
+  execute format(
+    'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1) returning to_jsonb(%I.*)',
+    p_table, p_table, p_table
+  ) into saved using payload;
+  return coalesce(saved, payload);
+end;
+$$;
+
+create or replace function public.check_negocio_updates(p_since timestamptz, p_identifier text default null, p_password text default null, p_pin text default null)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  assigned uuid;
+  profile jsonb;
+  t text;
+  found boolean;
+  allowed text[] := array[
+    'products', 'sales', 'credits', 'credit_payments', 'customers', 'quotes', 'returns',
+    'users', 'roles', 'partners', 'capital_moves',
+    'payroll_employees', 'payroll_payments', 'leave_requests',
+    'delivery_zones', 'vehicles', 'delivery_pickups',
+    'suppliers', 'purchases', 'supplier_payments', 'shifts', 'cash_movements',
+    'categories', 'warehouses', 'warehouse_stocks', 'stock_moves',
+    'combos', 'warranties', 'campaigns', 'settings'
+  ];
+begin
+  if auth.uid() is not null then
+    assigned := public.current_negocio_id();
+  end if;
+  if assigned is null and p_identifier is not null then
+    profile := public.login_employee_profile(p_identifier, p_password, p_pin);
+    assigned := nullif(profile ->> 'negocio_id', '')::uuid;
+  end if;
+  if assigned is null then
+    return false;
+  end if;
+  foreach t in array allowed loop
+    begin
+      execute format(
+        'select exists(select 1 from public.%I where negocio_id = $1 and updated_at > $2)',
+        t
+      ) into found using assigned, coalesce(p_since, '-infinity'::timestamptz);
+    exception when undefined_table or undefined_column then
+      found := false;
+    end;
+    if found then
+      return true;
+    end if;
+  end loop;
+  return false;
+end;
+$$;
+
 revoke all on function public.ferrepos_pbkdf2_sha256(text, text, integer) from public;
 revoke all on function public.ferrepos_verify_secret(text, text, text) from public;
 revoke all on function public.login_employee_profile(text, text, text) from public;
 revoke all on function public.claim_employee_sync(text, text, text) from public;
 revoke all on function public.pull_negocio_rows(text, text, text, text) from public;
+revoke all on function public.push_negocio_row(text, jsonb, text, text, text) from public;
+revoke all on function public.check_negocio_updates(timestamptz, text, text, text) from public;
 grant execute on function public.login_employee_profile(text, text, text) to anon, authenticated;
 grant execute on function public.claim_employee_sync(text, text, text) to authenticated;
 grant execute on function public.pull_negocio_rows(text, text, text, text) to anon, authenticated;
+grant execute on function public.push_negocio_row(text, jsonb, text, text, text) to anon, authenticated;
+grant execute on function public.check_negocio_updates(timestamptz, text, text, text) to anon, authenticated;
 
 do $$
 declare

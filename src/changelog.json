@@ -1,10 +1,10 @@
 {
-  "version": "0.1.36",
-  "appVersion": "0036",
+  "version": "0.1.41",
+  "appVersion": "0041",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "La sincronización de ventas ya no choca con el índice único del negocio, y los botones Sincronizar y Sincronizar ahora muestran el progreso y el resultado también en el .exe.",
-    "Al crear o editar un usuario el PIN puede tener 4 o 6 dígitos, Copiar confirma con ¡Copiada! y en Editar usuario se puede restablecer la contraseña con una temporal.",
-    "Olvidé mi contraseña envía un código de 6 dígitos por EmailJS para crear la nueva clave dentro de la app, y el enlace de recuperación apunta a https://ferrepos.pages.dev."
+    "Un empleado o un usuario con contraseña restablecida ya puede entrar en un dispositivo nuevo con correo o usuario, contraseña y PIN, aunque Auth todavía tenga la clave anterior.",
+    "La sincronización entre el .exe y la PWA envía y descarga todas las tablas del negocio, y la barra superior avisa Cambios en nube · Tocar para sincronizar.",
+    "El logotipo y el nombre del negocio en la esquina superior izquierda del móvil abren Resumen."
   ]
 }
