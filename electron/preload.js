@@ -11,4 +11,5 @@ contextBridge.exposeInMainWorld('ferreposDesktop', {
     ipcRenderer.on('update-ready', wrapped)
     return () => ipcRenderer.removeListener('update-ready', wrapped)
   },
+  copyText: (text) => ipcRenderer.invoke('copy-text', text),
 })

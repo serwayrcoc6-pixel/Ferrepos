@@ -248,9 +248,15 @@ export function AppShell() {
       return
     }
     setSyncing(true)
-    const result = await syncNow()
-    setSyncMessage(result.message)
-    setSyncing(false)
+    setSyncMessage('Sincronizando...')
+    try {
+      const result = await syncNow()
+      setSyncMessage(result.message)
+    } catch (error) {
+      setSyncMessage(error instanceof Error ? error.message : 'No se pudo sincronizar.')
+    } finally {
+      setSyncing(false)
+    }
   }
 
   const statusLabel = !online
@@ -395,7 +401,7 @@ export function AppShell() {
               {online ? <Wifi className="h-4 w-4 text-cyan-300" /> : <WifiOff className="h-4 w-4 text-orange-300" />}
               <span className="hidden lg:inline">{statusLabel}</span>
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span className="hidden xl:inline">Sincronizar</span>
+              <span className="hidden xl:inline">{syncing ? 'Sincronizando...' : 'Sincronizar'}</span>
             </button>
             <button
               type="button"

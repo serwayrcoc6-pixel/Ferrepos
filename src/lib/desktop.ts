@@ -15,12 +15,7 @@ export interface FerreposDesktop {
   checkForUpdates: () => Promise<void>
   installUpdate: () => Promise<void>
   onUpdateReady: (listener: (info: DesktopUpdateInfo) => void) => () => void
-}
-
-declare global {
-  interface Window {
-    ferreposDesktop?: FerreposDesktop
-  }
+  copyText?: (text: string) => Promise<void>
 }
 
 export function getDesktop(): FerreposDesktop | undefined {

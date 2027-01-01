@@ -456,33 +456,39 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
   if (!login || !password) throw new Error('Escribe tu usuario o correo, la contraseña y el PIN.')
   let local = await findLocalUserByLogin(login)
   let cloudOk = false
-  if (isSupabaseConfigured() && navigator.onLine) {
-    const email = await signInCloud(login, password, local?.email)
-    cloudOk = true
+  if (isSupabaseConfigured() && (navigator.onLine || Boolean(window.ferreposDesktop))) {
     try {
-      await claimSyncMembership()
-    } catch {
-      // El perfil SECURITY DEFINER puede resolver el negocio aunque falle el claim antiguo.
-    }
-    const profile = await fetchLoginProfile(email, login)
-    if (profile) await upsertCloudUser(profile)
-    const remoteNegocio = (typeof profile?.negocio_id === 'string' && profile.negocio_id) || (await resolveRemoteNegocio(email))
-    if (remoteNegocio) {
-      await assertSameNegocio(remoteNegocio)
-      await setNegocioId(remoteNegocio)
-    } else {
-      await ensureLocalNegocio()
-    }
-    try {
-      await pullCloudData()
+      const email = await signInCloud(login, password, local?.email)
+      cloudOk = true
+      try {
+        await claimSyncMembership()
+      } catch {
+        // El perfil SECURITY DEFINER puede resolver el negocio aunque falle el claim antiguo.
+      }
+      const profile = await fetchLoginProfile(email, login)
+      if (profile) await upsertCloudUser(profile)
+      const remoteNegocio = (typeof profile?.negocio_id === 'string' && profile.negocio_id) || (await resolveRemoteNegocio(email))
+      if (remoteNegocio) {
+        await assertSameNegocio(remoteNegocio)
+        await setNegocioId(remoteNegocio)
+      } else {
+        await ensureLocalNegocio()
+      }
+      try {
+        await pullCloudData()
+      } catch (error) {
+        const { formatSyncError } = await import('./sync')
+        throw new Error(`La cuenta entró a la nube, pero no se pudieron descargar los datos del negocio: ${formatSyncError(error)}`)
+      }
+      local = (await findLocalUserByEmail(email)) ?? (await findLocalUserByLogin(login)) ?? local
+      if (local?.id && remoteNegocio && local.negocioId !== remoteNegocio) {
+        await db.users.update(local.id, { negocioId: remoteNegocio })
+        local = { ...local, negocioId: remoteNegocio }
+      }
     } catch (error) {
-      const { formatSyncError } = await import('./sync')
-      throw new Error(`La cuenta entró a la nube, pero no se pudieron descargar los datos del negocio: ${formatSyncError(error)}`)
-    }
-    local = (await findLocalUserByEmail(email)) ?? (await findLocalUserByLogin(login)) ?? local
-    if (local?.id && remoteNegocio && local.negocioId !== remoteNegocio) {
-      await db.users.update(local.id, { negocioId: remoteNegocio })
-      local = { ...local, negocioId: remoteNegocio }
+      const localPasswordOk = Boolean(local?.passwordHash && local.passwordSalt && (await verifyPin(password, local.passwordSalt, local.passwordHash)))
+      if (!localPasswordOk) throw error
+      await ensureLocalNegocio()
     }
   } else {
     await ensureLocalNegocio()
@@ -511,7 +517,13 @@ export async function completePasswordChange(userId: number, password: string, c
   const user = await db.users.get(userId)
   if (!user?.id) throw new Error('Tu usuario ya no existe.')
   const clean = cleanPassword(password, confirm)
-  if (isSupabaseConfigured() && navigator.onLine) await updateCloudPassword(clean)
+  if (isSupabaseConfigured() && (navigator.onLine || Boolean(window.ferreposDesktop))) {
+    try {
+      await updateCloudPassword(clean)
+    } catch {
+      // Si la nube todavía tiene la clave anterior, la nueva queda guardada en este dispositivo.
+    }
+  }
   const passwordSalt = newSalt()
   await db.users.update(user.id, {
     passwordSalt,
@@ -571,6 +583,54 @@ export async function updateOwnPreferences(input: { photo?: StoredImage | null; 
   if (input.idleLockMinutes !== undefined) next.idleLockMinutes = idleLockMinutes(input.idleLockMinutes)
   await db.users.update(actor.id, next)
   if (input.contact || input.name !== undefined) await enqueueSync('users', actor.id, 'upsert')
+}
+
+export async function resetUserPassword(id: number): Promise<{ password: string; emailed: boolean }> {
+  assertAdmin()
+  const current = await db.users.get(id)
+  if (!current?.id) throw new Error('El usuario ya no existe.')
+  if (current.primaryAdmin || current.id === (await primaryAdminId())) {
+    throw new Error('La contraseña del administrador principal se cambia desde su propia cuenta.')
+  }
+  const { generateTempPassword } = await import('../lib/cloudAuth')
+  const password = generateTempPassword()
+  const passwordSalt = newSalt()
+  await db.users.update(current.id, {
+    passwordSalt,
+    passwordHash: await hashPin(password, passwordSalt),
+    debeCambiarPassword: true,
+    deviceReady: false,
+    syncStatus: 'pending',
+    pendienteSincronizar: true,
+  })
+  await enqueueSync('users', current.id, 'upsert')
+  let emailed = false
+  if (current.email) {
+    try {
+      const { sendTemporaryPassword } = await import('./mail')
+      await sendTemporaryPassword(current.email, current.username, password)
+      emailed = true
+    } catch {
+      emailed = false
+    }
+  }
+  return { password, emailed }
+}
+
+export async function recoverPasswordWithCode(input: { login: string; code: string; password: string; confirm: string; challenge: { nonce: string; expires: number; to: string; signature: string } }): Promise<void> {
+  const { verifyMailChallenge } = await import('./mail')
+  await verifyMailChallenge(input.challenge, input.code.trim())
+  const local = (await findLocalUserByLogin(input.login)) ?? (await findLocalUserByEmail(input.challenge.to))
+  if (!local?.id) throw new Error('No encontramos esa cuenta en este dispositivo.')
+  const clean = cleanPassword(input.password, input.confirm)
+  const passwordSalt = newSalt()
+  await db.users.update(local.id, {
+    passwordSalt,
+    passwordHash: await hashPin(clean, passwordSalt),
+    debeCambiarPassword: false,
+    syncStatus: 'pending',
+    pendienteSincronizar: true,
+  })
 }
 
 export async function resetUserPin(id: number, newPin: string): Promise<void> {

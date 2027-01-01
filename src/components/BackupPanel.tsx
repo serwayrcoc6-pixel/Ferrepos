@@ -24,6 +24,7 @@ export function BackupPanel({ settings, onChange }: { settings: AppSettings; onC
   const [label, setLabel] = useState('')
   const [every, setEvery] = useState(String(settings.backupEvery))
   const [busy, setBusy] = useState(false)
+  const [syncing, setSyncing] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [confirming, setConfirming] = useState<number | null>(null)
@@ -97,9 +98,25 @@ export function BackupPanel({ settings, onChange }: { settings: AppSettings; onC
             {!cloud ? 'Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para enviar los datos a la nube.' : lastSync ? `Última sincronización: ${when(lastSync)}` : 'Todavía no se ha sincronizado.'}
             {cloud && autoSync && lastSync && schedule.mode !== 'idle' ? ` Próxima subida desde ${when(lastSync + schedule.everyMinutes * 60_000)}.` : ''}
           </p>
-          <button type="button" disabled={busy} onClick={() => void run(async () => (await syncNow()).message)} className="mt-2 flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs">
-            <RefreshCw className="h-3.5 w-3.5" /> Sincronizar ahora
+          <button
+            type="button"
+            disabled={busy || syncing}
+            onClick={() => {
+              setSyncing(true)
+              setError('')
+              setNotice('Sincronizando...')
+              void syncNow()
+                .then((result) => setNotice(result.message))
+                .catch((err: unknown) => setError(err instanceof Error ? err.message : 'No se pudo sincronizar.'))
+                .finally(() => setSyncing(false))
+            }}
+            className="mt-2 flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Sincronizando...' : 'Sincronizar ahora'}
           </button>
+          {syncing ? <p role="status" className="mt-2 text-xs text-cyan-200">Sincronizando...</p> : null}
+          {!syncing && notice ? <p role="status" className="mt-2 text-xs text-cyan-200">{notice}</p> : null}
+          {error ? <p role="alert" className="mt-2 text-xs text-orange-300">{error}</p> : null}
         </article>
       </div>
 

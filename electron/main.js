@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, protocol, session } = require('electron')
+const { app, BrowserWindow, clipboard, ipcMain, protocol, session } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -215,6 +215,10 @@ function registerIpc() {
 
   ipcMain.handle('install-update', async () => {
     await downloadAndInstall()
+  })
+
+  ipcMain.handle('copy-text', async (_event, text) => {
+    clipboard.writeText(String(text ?? ''))
   })
 }
 

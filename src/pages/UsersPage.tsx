@@ -3,8 +3,9 @@ import { useState } from 'react'
 import { db, getSettings } from '../db/database'
 import { ExcelButton } from '../components/ExcelButton'
 import { downloadExcel } from '../lib/excel'
-import { deleteRole, deleteUser, resetUserPin, saveRole, saveUser } from '../db/admin'
+import { deleteRole, deleteUser, resetUserPassword, resetUserPin, saveRole, saveUser } from '../db/admin'
 import { generateTempPassword } from '../lib/cloudAuth'
+import { copyText } from '../lib/clipboard'
 import { useShowMore } from '../components/ShowMore'
 import { PermissionTree } from '../components/PermissionTree'
 import { Switch } from '../components/Switch'
@@ -49,6 +50,8 @@ export function UsersPage() {
   const [shownPin, setShownPin] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [resetPassword, setResetPassword] = useState('')
   const [customize, setCustomize] = useState(true)
   const [roleOpen, setRoleOpen] = useState(false)
 
@@ -76,6 +79,8 @@ export function UsersPage() {
     setCustomize(true)
     setResetPin('')
     setShownPin('')
+    setResetPassword('')
+    setCopied(false)
     setError('')
   }
 
@@ -99,6 +104,8 @@ export function UsersPage() {
     })
     setResetPin('')
     setShownPin('')
+    setResetPassword('')
+    setCopied(false)
     setError('')
     setNotice('')
   }
@@ -106,6 +113,10 @@ export function UsersPage() {
   async function handleSave() {
     setError('')
     setNotice('')
+    if (form.pin && form.pin.length !== 4 && form.pin.length !== 6) {
+      setError('El PIN debe tener exactamente 4 o 6 dígitos.')
+      return
+    }
     try {
       await saveUser({
         id: editing?.id,
@@ -135,6 +146,10 @@ export function UsersPage() {
   async function handleReset() {
     if (!editing?.id) return
     setError('')
+    if (resetPin.length !== 4 && resetPin.length !== 6) {
+      setError('El PIN debe tener exactamente 4 o 6 dígitos.')
+      return
+    }
     try {
       await resetUserPin(editing.id, resetPin)
       setShownPin(resetPin)
@@ -142,6 +157,32 @@ export function UsersPage() {
       setNotice('PIN restablecido. Anótalo ahora: después ya no se puede ver.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo restablecer el PIN.')
+    }
+  }
+
+  async function copyPassword(password: string) {
+    try {
+      await copyText(password)
+      setCopied(true)
+      setNotice('¡Copiada!')
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo copiar la contraseña.')
+    }
+  }
+
+  async function handleResetPassword() {
+    if (!editing?.id) return
+    setError('')
+    try {
+      const result = await resetUserPassword(editing.id)
+      setResetPassword(result.password)
+      await copyPassword(result.password)
+      setNotice(result.emailed
+        ? `Contraseña temporal generada y enviada a ${editing.email}. ¡Copiada!`
+        : `Contraseña temporal generada. Cópiala o envíala a ${editing.email || 'el empleado'}.`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo restablecer la contraseña.')
     }
   }
 
@@ -231,7 +272,7 @@ export function UsersPage() {
                 <input disabled={locked} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Contraseña temporal" />
                 <div className="flex flex-wrap gap-2">
                   <button type="button" disabled={locked} onClick={() => setForm((current) => ({ ...current, password: generateTempPassword() }))} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">Generar contraseña</button>
-                  <button type="button" disabled={locked || !form.password} onClick={() => void navigator.clipboard.writeText(form.password).then(() => setNotice('Contraseña copiada.'))} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">Copiar</button>
+                  <button type="button" disabled={locked || !form.password} onClick={() => void copyPassword(form.password)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
                   <a
                     href={form.email && form.password ? `mailto:${encodeURIComponent(form.email)}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña temporal: ${form.password}\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`)}` : undefined}
                     className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${form.email && form.password ? '' : 'pointer-events-none opacity-40'}`}
@@ -242,6 +283,7 @@ export function UsersPage() {
               </div>
             ) : null}
             <input disabled={locked} value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder={editing ? 'Nuevo PIN de 4 o 6 dígitos (opcional)' : 'PIN de acceso rápido (4 o 6 dígitos)'} inputMode="numeric" />
+            <p className="text-xs text-slate-400">El PIN puede tener exactamente 4 dígitos o exactamente 6 dígitos.</p>
             <div className="grid gap-3 rounded-2xl bg-white/5 p-3">
               <p className="text-sm font-medium">Contacto</p>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -333,6 +375,25 @@ export function UsersPage() {
                 </>
               ) : null}
             </div>
+            {editing && !editing.primaryAdmin && editing.id !== primaryId && session.admin ? (
+              <div className="rounded-2xl bg-white/5 p-3">
+                <p className="text-sm font-medium">Restablecer contraseña</p>
+                <p className="mt-1 text-xs text-slate-400">Si el empleado olvidó su contraseña, genera una temporal. Deberá cambiarla al entrar.</p>
+                <button type="button" onClick={() => void handleResetPassword()} className="mt-2 rounded-2xl bg-white/10 px-3 py-2 text-sm">Restablecer contraseña (Generar nueva temporal)</button>
+                {resetPassword ? (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <p className="text-sm text-cyan-200">Contraseña temporal: {resetPassword}</p>
+                    <button type="button" onClick={() => void copyPassword(resetPassword)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
+                    <a
+                      href={editing.email ? `mailto:${encodeURIComponent(editing.email)}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${editing.username}\nContraseña temporal: ${resetPassword}\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`)}` : undefined}
+                      className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${editing.email ? '' : 'pointer-events-none opacity-40'}`}
+                    >
+                      Enviar por correo
+                    </a>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {editing && !editing.primaryAdmin && editing.id !== primaryId && session.admin ? (
               <div className="rounded-2xl bg-white/5 p-3">
                 <p className="text-sm font-medium">Restablecer PIN</p>

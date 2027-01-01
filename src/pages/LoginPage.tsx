@@ -6,7 +6,9 @@ import { StoreLogo } from '../components/StoreLogo'
 import { UpdateBanner } from '../components/UpdateBanner'
 import { useSession } from '../context/SessionContext'
 import { db, getSettings } from '../db/database'
-import { recoverCloudPassword } from '../lib/cloudAuth'
+import { recoverPasswordWithCode } from '../db/admin'
+import { requestPasswordChallenge, type MailChallenge } from '../db/mail'
+import { recoverCloudPassword, resolveCloudEmail } from '../lib/cloudAuth'
 import { isPrivateBrowsing } from '../lib/privateMode'
 import { isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser } from '../types'
@@ -36,6 +38,8 @@ export function LoginPage() {
   const [login, setLogin] = useState({ login: '', password: '', pin: '' })
   const [pending, setPending] = useState<AppUser | null>(null)
   const [nextPassword, setNextPassword] = useState({ password: '', confirm: '' })
+  const [recoverChallenge, setRecoverChallenge] = useState<MailChallenge | null>(null)
+  const [recoverForm, setRecoverForm] = useState({ code: '', password: '', confirm: '' })
   const onboarding = (ready && users.length === 0 && !hasAnyUser) || privateMode
 
   useEffect(() => {
@@ -110,11 +114,42 @@ export function LoginPage() {
     await run(() => completePasswordChange(pending.id!, nextPassword.password, nextPassword.confirm))
   }
 
-  async function handleRecover(event: FormEvent) {
+  async function handleRecoverLink(event: FormEvent) {
     event.preventDefault()
     await run(async () => {
       await recoverCloudPassword(login.login)
       setNotice('Revisa tu correo. Te enviamos un enlace para restablecer la contraseña.')
+    })
+  }
+
+  async function handleRecoverCode() {
+    await run(async () => {
+      const local = await db.users.filter((user) => {
+        const loginValue = login.login.trim().toLowerCase()
+        return user.username === loginValue || (user.email ?? '').toLowerCase() === loginValue
+      }).first()
+      const email = local?.email || (login.login.includes('@') ? login.login.trim().toLowerCase() : await resolveCloudEmail(login.login, local?.email))
+      const challenge = await requestPasswordChallenge(email)
+      setRecoverChallenge(challenge)
+      setRecoverForm({ code: '', password: '', confirm: '' })
+      setNotice(`Enviamos un código de 6 dígitos a ${email}. Escríbelo aquí y crea tu nueva contraseña.`)
+    })
+  }
+
+  async function handleRecoverSave(event: FormEvent) {
+    event.preventDefault()
+    if (!recoverChallenge) return
+    await run(async () => {
+      await recoverPasswordWithCode({
+        login: login.login,
+        code: recoverForm.code,
+        password: recoverForm.password,
+        confirm: recoverForm.confirm,
+        challenge: recoverChallenge,
+      })
+      setRecoverChallenge(null)
+      setNotice('Contraseña actualizada. Ya puedes iniciar sesión con la nueva clave.')
+      setView('login')
     })
   }
 
@@ -193,15 +228,33 @@ export function LoginPage() {
           ) : null}
 
           {view === 'recover' ? (
-            <form onSubmit={(event) => void handleRecover(event)} className="mt-5 grid gap-3">
-              <p className="text-sm text-slate-400">Escribe el usuario o correo de tu cuenta. Te enviaremos un enlace para restablecer la contraseña.</p>
+            <form onSubmit={(event) => recoverChallenge ? void handleRecoverSave(event) : void handleRecoverLink(event)} className="mt-5 grid gap-3">
+              <p className="text-sm text-slate-400">Escribe el usuario o correo. Puedes recibir un código de 6 dígitos en la app o un enlace de recuperación.</p>
               <input value={login.login} onChange={(event) => setLogin((current) => ({ ...current, login: event.target.value }))} className="field" placeholder="Usuario o correo" autoComplete="username" />
+              {recoverChallenge ? (
+                <>
+                  <input value={recoverForm.code} onChange={(event) => setRecoverForm((current) => ({ ...current, code: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder="Código de 6 dígitos" inputMode="numeric" />
+                  <input value={recoverForm.password} onChange={(event) => setRecoverForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Nueva contraseña" type="password" autoComplete="new-password" />
+                  <input value={recoverForm.confirm} onChange={(event) => setRecoverForm((current) => ({ ...current, confirm: event.target.value }))} className="field" placeholder="Confirmar nueva contraseña" type="password" autoComplete="new-password" />
+                </>
+              ) : null}
               {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
               {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
-              <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
-                {busy ? 'Enviando…' : 'Enviar enlace de recuperación'}
-              </button>
-              <button type="button" onClick={() => setView('login')} className="text-sm text-slate-400">Volver</button>
+              {recoverChallenge ? (
+                <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
+                  {busy ? 'Guardando…' : 'Guardar nueva contraseña'}
+                </button>
+              ) : (
+                <>
+                  <button type="button" disabled={busy} onClick={() => void handleRecoverCode()} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
+                    {busy ? 'Enviando…' : 'Enviar código al correo'}
+                  </button>
+                  <button type="submit" disabled={busy} className="rounded-2xl bg-white/10 py-3 text-sm font-semibold disabled:opacity-60">
+                    {busy ? 'Enviando…' : 'Enviar enlace de recuperación'}
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={() => { setRecoverChallenge(null); setView('login') }} className="text-sm text-slate-400">Volver</button>
             </form>
           ) : null}
 

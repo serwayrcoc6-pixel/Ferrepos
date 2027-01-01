@@ -72,6 +72,27 @@ export async function writeCloudRow(
   return { data: null, error: lastError }
 }
 
+function isDuplicateKey(error: CloudError): boolean {
+  return Boolean(error && (error.code === '23505' || /duplicate key|sales_negocio_local_uidx/i.test(`${error.message ?? ''} ${error.details ?? ''}`)))
+}
+
+export async function writeSaleCloud(payload: Record<string, unknown>): Promise<{ data: Record<string, unknown> | null; error: CloudError }> {
+  const supabase = getSupabase()
+  if (!supabase) return { data: null, error: { message: 'Supabase no está configurado.' } }
+  const stamped = await stampTenant(payload)
+  const negocioId = typeof stamped.negocio_id === 'string' ? stamped.negocio_id : ''
+  const localId = stamped.local_id
+  const upserted = await writeCloudRow('sales', stamped, { onConflict: ['negocio_id,local_id'] })
+  if (!upserted.error) return upserted
+  if (!isDuplicateKey(upserted.error) || localId == null) return upserted
+  let query = supabase.from('sales').select('id').eq('local_id', localId as number)
+  if (negocioId) query = query.eq('negocio_id', negocioId)
+  const existing = await query.maybeSingle()
+  const remoteId = existing.data && typeof existing.data.id === 'string' ? existing.data.id : ''
+  if (!remoteId) return upserted
+  return writeCloudRow('sales', stamped, { mode: 'update', match: { id: remoteId } })
+}
+
 export async function patchCloudRow(table: string, match: Record<string, unknown>, patch: Record<string, unknown>): Promise<void> {
   const result = await writeCloudRow(table, patch, { mode: 'update', match })
   if (result.error && !isSchemaMiss(result.error)) {

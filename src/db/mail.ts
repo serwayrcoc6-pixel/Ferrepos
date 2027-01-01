@@ -309,6 +309,36 @@ export async function requestArchiveChallenge(to: string, year: number): Promise
   return { nonce, expires: Date.now() + 10 * 60_000, to, signature: '' }
 }
 
+export async function requestPasswordChallenge(to: string): Promise<MailChallenge> {
+  const settings = await getSettings()
+  const transport = await configuredTransport(settings, false)
+  if (!transport || transport.kind !== 'emailjs') {
+    throw new MailError('Configura EmailJS en Configuración → Correo y Notificaciones para enviar el código de recuperación.')
+  }
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0')
+  const nonce = crypto.randomUUID()
+  const store = settings.storeName || 'FerrePOS'
+  await sendEmailJs(transport.emailjs, {
+    to,
+    subject: `Código para recuperar tu contraseña · ${store}`,
+    text: `Se solicitó restablecer la contraseña de FerrePOS en ${store}.\n\nCódigo de verificación: ${code}\n\nEl código vence en 10 minutos. Si no pediste este cambio, ignora este correo.`,
+  })
+  localChallenges.set(nonce, { hash: await digest(`${nonce}:${code}`), attempts: 0 })
+  return { nonce, expires: Date.now() + 10 * 60_000, to, signature: '' }
+}
+
+export async function sendTemporaryPassword(to: string, username: string, password: string): Promise<void> {
+  const settings = await getSettings()
+  const transport = await configuredTransport(settings, false)
+  if (!transport) throw new MailError('Configura el correo en Configuración → Correo y Notificaciones para enviar la contraseña temporal.')
+  const store = settings.storeName || 'FerrePOS'
+  await transmit(transport, {
+    to,
+    subject: `Nueva contraseña temporal · ${store}`,
+    text: `Tu acceso a ${store} fue restablecido.\n\nUsuario: ${username}\nContraseña temporal: ${password}\n\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`,
+  })
+}
+
 export async function verifyMailChallenge(challenge: MailChallenge, code: string): Promise<void> {
   const transport = await configuredTransport(await getSettings(), false)
   if (!transport) throw new MailError('La configuración de correo cambió. Vuelve a empezar.')

@@ -3,9 +3,9 @@ import { assertSignedIn } from '../lib/access'
 import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser, CreditAccount, Product, Sale } from '../types'
-import { writeCloudRow } from './cloudWrite'
+import { writeCloudRow, writeSaleCloud } from './cloudWrite'
 import { storedImageToBlob } from '../lib/storedImage'
-import { isPullingFromCloud } from './syncLock'
+import { currentPullRun, isPullingFromCloud } from './syncLock'
 
 export interface SyncResult {
   ok: boolean
@@ -229,8 +229,7 @@ async function pushQueueItem(itemId: number): Promise<void> {
       await db.syncQueue.delete(itemId)
       return
     }
-    const payload = { ...salePayload(sale), ...(sale.remoteId ? { id: sale.remoteId } : {}) }
-    const written = await writeCloudRow('sales', payload, sale.remoteId ? { onConflict: ['id'] } : { onConflict: ['negocio_id,local_id', 'local_id'] })
+    const written = await writeSaleCloud(salePayload(sale))
     if (written.error) throw written.error
     await db.sales.update(sale.id!, {
       syncStatus: 'synced',
@@ -420,7 +419,7 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
       message: 'Supabase no está configurado. Los datos viven en este dispositivo.',
     }
   }
-  if (!navigator.onLine) {
+  if (!navigator.onLine && typeof window !== 'undefined' && !window.ferreposDesktop) {
     return {
       ok: false,
       skipped: true,
@@ -488,6 +487,8 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
 }
 
 export async function syncNow(): Promise<SyncResult> {
+  const pulling = currentPullRun()
+  if (pulling) await pulling.catch(() => undefined)
   return syncPending()
 }
 
@@ -563,9 +564,11 @@ async function pushLocalSnapshot(): Promise<void> {
   const sales = await db.sales.toArray()
   for (const sale of sales) {
     if (!sale.id || sale.syncStatus === 'pending') continue
-    const payload = { ...salePayload(sale), ...(sale.remoteId ? { id: sale.remoteId } : {}) }
-    const { error } = await writeCloudRow('sales', payload, sale.remoteId ? { onConflict: ['id'] } : { onConflict: ['negocio_id,local_id', 'local_id'] })
-    if (error) throw error
+    const written = await writeSaleCloud(salePayload(sale))
+    if (written.error) throw written.error
+    if (sale.id && typeof written.data?.id === 'string') {
+      await db.sales.update(sale.id, { remoteId: written.data.id, uid: sale.uid || written.data.id })
+    }
   }
   const shifts = await db.shifts.toArray()
   for (const shift of shifts) {

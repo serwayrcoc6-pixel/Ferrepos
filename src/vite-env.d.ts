@@ -17,6 +17,7 @@ interface FerreposDesktopBridge {
   checkForUpdates: () => Promise<void>
   installUpdate: () => Promise<void>
   onUpdateReady: (listener: (info: { version: string }) => void) => () => void
+  copyText?: (text: string) => Promise<void>
 }
 
 interface Window {

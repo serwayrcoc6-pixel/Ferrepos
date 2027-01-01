@@ -207,7 +207,7 @@ export async function signOutCloud(): Promise<void> {
 export async function recoverCloudPassword(login: string): Promise<void> {
   const supabase = requireSupabase()
   const email = await resolveCloudEmail(login)
-  const redirectTo = `${window.location.origin}${window.location.pathname}`
+  const redirectTo = 'https://ferrepos.pages.dev'
   const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo })
   if (error) throw new Error(error.message || 'No se pudo enviar el correo de recuperación.')
 }
