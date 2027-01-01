@@ -24,6 +24,11 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : value == null ? '' : String(value)
 }
 
+function pickCloudSecret(column: string, extra: string): string {
+  if (column && extra && column !== extra) return extra
+  return extra || column
+}
+
 function stamp(value: unknown, fallback = Date.now()): number {
   if (typeof value === 'number' && Number.isFinite(value)) return value
   if (typeof value === 'string' && value) {
@@ -146,17 +151,24 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
   const remotePinLength = num(row.pin_length) || num(extra.pin_length)
   const remoteTempPassword = text(extra.temp_password)
   const remoteAccessPin = text(extra.access_pin)
-  const debeCambiarPassword = Boolean(row.debe_cambiar_password)
+  const pendingLocal = Boolean(existing && (existing.syncStatus === 'pending' || existing.pendienteSincronizar))
+  const remotePasswordSalt = pickCloudSecret(text(row.password_salt), text(extra.password_salt))
+  const remotePasswordHash = pickCloudSecret(text(row.password_hash), text(extra.password_hash))
+  const remotePinSaltPicked = pickCloudSecret(text(row.pin_salt), text(extra.pin_salt))
+  const remotePinHashPicked = pickCloudSecret(text(row.pin_hash), text(extra.pin_hash))
+  const debeCambiarPassword = pendingLocal ? Boolean(existing?.debeCambiarPassword) : Boolean(row.debe_cambiar_password)
   const record: AppUser = {
     name: text(row.name) || username,
     username,
-    pinSalt: remotePinSalt || existing?.pinSalt || '',
-    pinHash: remotePinHash || existing?.pinHash || '',
+    pinSalt: pendingLocal ? (existing?.pinSalt || remotePinSaltPicked || remotePinSalt) : (remotePinSaltPicked || existing?.pinSalt || ''),
+    pinHash: pendingLocal ? (existing?.pinHash || remotePinHashPicked || remotePinHash) : (remotePinHashPicked || existing?.pinHash || ''),
     pinLength: existing?.pinLength ?? (remotePinLength === 6 ? 6 : remotePinLength === 4 ? 4 : undefined),
-    needsLocalPin: !(existing?.pinHash || remotePinHash),
+    needsLocalPin: !(existing?.pinHash || remotePinHashPicked || remotePinHash),
     debeCambiarPassword,
-    tempPassword: debeCambiarPassword ? (remoteTempPassword || existing?.tempPassword) : undefined,
-    accessPin: remoteAccessPin || existing?.accessPin,
+    tempPassword: pendingLocal
+      ? existing?.tempPassword
+      : (debeCambiarPassword ? (remoteTempPassword || existing?.tempPassword) : undefined),
+    accessPin: pendingLocal ? (existing?.accessPin || remoteAccessPin) : (remoteAccessPin || existing?.accessPin),
     deviceReady: existing?.deviceReady ?? false,
     role,
     roleId: row.role_id == null ? undefined : num(row.role_id),
@@ -172,9 +184,14 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     permissionsVersion: PERMISSIONS_VERSION,
     active: row.active !== false,
     createdAt: existing?.createdAt ?? stamp(row.created_at),
-    syncStatus: 'synced',
-    passwordSalt: text(row.password_salt) || text(extra.password_salt) || existing?.passwordSalt || undefined,
-    passwordHash: text(row.password_hash) || text(extra.password_hash) || existing?.passwordHash || undefined,
+    syncStatus: pendingLocal ? 'pending' : 'synced',
+    pendienteSincronizar: pendingLocal ? true : false,
+    passwordSalt: pendingLocal
+      ? (existing?.passwordSalt || remotePasswordSalt || undefined)
+      : (remotePasswordSalt || existing?.passwordSalt || undefined),
+    passwordHash: pendingLocal
+      ? (existing?.passwordHash || remotePasswordHash || undefined)
+      : (remotePasswordHash || existing?.passwordHash || undefined),
     photo: await toStoredImage(existing?.photo),
   }
   if (existing?.id) {

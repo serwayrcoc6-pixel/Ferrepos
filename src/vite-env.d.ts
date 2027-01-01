@@ -22,4 +22,5 @@ interface FerreposDesktopBridge {
 
 interface Window {
   ferreposDesktop?: FerreposDesktopBridge
+  ferreposInspectEmployeeLogin?: (identifier: string, password?: string, pin?: string) => Promise<unknown>
 }

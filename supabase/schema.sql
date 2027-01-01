@@ -1441,7 +1441,7 @@ set search_path = public, extensions
 as $$
 declare
   clean text := trim(coalesce(secret, ''));
-  saved text := trim(coalesce(stored, ''));
+  saved text := lower(trim(coalesce(stored, '')));
   rounds integer;
 begin
   if clean = '' or saved = '' then
@@ -1451,13 +1451,50 @@ begin
     return saved = clean;
   end if;
   if coalesce(salt, '') = '' then
-    return saved = clean;
+    return saved = lower(clean);
   end if;
   if saved like 'pbkdf2$%' then
     rounds := split_part(saved, '$', 2)::integer;
     return saved = ('pbkdf2$' || rounds || '$' || public.ferrepos_pbkdf2_sha256(clean, salt, rounds));
   end if;
   return saved = encode(public.ferrepos_digest_sha256(convert_to(salt || ':' || clean, 'UTF8')), 'hex');
+end;
+$$;
+
+create or replace function public.ferrepos_match_stored_secret(
+  secret text,
+  column_salt text,
+  column_hash text,
+  extra_salt text,
+  extra_hash text
+)
+returns jsonb
+language plpgsql
+immutable
+set search_path = public, extensions
+as $$
+declare
+  col_salt text := coalesce(column_salt, '');
+  col_hash text := coalesce(column_hash, '');
+  ext_salt text := coalesce(extra_salt, '');
+  ext_hash text := coalesce(extra_hash, '');
+begin
+  if ext_hash <> '' and ext_salt <> '' and public.ferrepos_verify_secret(secret, ext_salt, ext_hash) then
+    return jsonb_build_object('salt', ext_salt, 'hash', ext_hash, 'matched', true);
+  end if;
+  if col_hash <> '' and col_salt <> '' and public.ferrepos_verify_secret(secret, col_salt, col_hash) then
+    return jsonb_build_object('salt', col_salt, 'hash', col_hash, 'matched', true);
+  end if;
+  if ext_hash <> '' and col_salt <> '' and public.ferrepos_verify_secret(secret, col_salt, ext_hash) then
+    return jsonb_build_object('salt', col_salt, 'hash', ext_hash, 'matched', true);
+  end if;
+  if col_hash <> '' and ext_salt <> '' and public.ferrepos_verify_secret(secret, ext_salt, col_hash) then
+    return jsonb_build_object('salt', ext_salt, 'hash', col_hash, 'matched', true);
+  end if;
+  if ext_hash <> '' then
+    return jsonb_build_object('salt', coalesce(nullif(ext_salt, ''), col_salt), 'hash', ext_hash, 'matched', false);
+  end if;
+  return jsonb_build_object('salt', col_salt, 'hash', col_hash, 'matched', false);
 end;
 $$;
 
@@ -1475,6 +1512,8 @@ declare
   password_hash text;
   pin_salt text;
   pin_hash text;
+  password_match jsonb;
+  pin_match jsonb;
 begin
   if trim(coalesce(p_identifier, '')) = '' or trim(coalesce(p_password, '')) = '' or trim(coalesce(p_pin, '')) = '' then
     raise exception 'Escribe tu usuario o correo, la contraseña y el PIN.';
@@ -1492,20 +1531,34 @@ begin
   if profile.id is null then
     raise exception 'No encontramos ese usuario o correo.';
   end if;
-  password_salt := coalesce(nullif(profile.password_salt, ''), nullif(profile.extra_data ->> 'password_salt', ''), '');
-  password_hash := coalesce(nullif(profile.password_hash, ''), nullif(profile.extra_data ->> 'password_hash', ''), '');
-  pin_salt := coalesce(nullif(profile.pin_salt, ''), nullif(profile.extra_data ->> 'pin_salt', ''), '');
-  pin_hash := coalesce(nullif(profile.pin_hash, ''), nullif(profile.extra_data ->> 'pin_hash', ''), '');
+  password_match := public.ferrepos_match_stored_secret(
+    trim(p_password),
+    profile.password_salt,
+    profile.password_hash,
+    profile.extra_data ->> 'password_salt',
+    profile.extra_data ->> 'password_hash'
+  );
+  pin_match := public.ferrepos_match_stored_secret(
+    trim(p_pin),
+    profile.pin_salt,
+    profile.pin_hash,
+    profile.extra_data ->> 'pin_salt',
+    profile.extra_data ->> 'pin_hash'
+  );
+  password_salt := coalesce(password_match ->> 'salt', '');
+  password_hash := coalesce(password_match ->> 'hash', '');
+  pin_salt := coalesce(pin_match ->> 'salt', '');
+  pin_hash := coalesce(pin_match ->> 'hash', '');
   if password_hash = '' then
     raise exception 'Este usuario no tiene contraseña guardada en la nube. Sincroniza desde el equipo del administrador.';
   end if;
   if pin_hash = '' then
     raise exception 'Este usuario no tiene PIN guardado en la nube. Sincroniza desde el equipo del administrador.';
   end if;
-  if not public.ferrepos_verify_secret(trim(p_password), password_salt, password_hash) then
+  if coalesce((password_match ->> 'matched')::boolean, false) is not true then
     raise exception 'La contraseña no coincide. Si es temporal, cópiala de nuevo desde Usuarios y permisos.';
   end if;
-  if not public.ferrepos_verify_secret(trim(p_pin), pin_salt, pin_hash) then
+  if coalesce((pin_match ->> 'matched')::boolean, false) is not true then
     raise exception 'El PIN no coincide. Pide al administrador que lo restablezca en Usuarios y permisos.';
   end if;
   assigned := profile.negocio_id;
@@ -1517,6 +1570,69 @@ begin
       'pin_salt', pin_salt,
       'pin_hash', pin_hash
     );
+end;
+$$;
+
+create or replace function public.inspect_employee_secret_format(p_identifier text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  profile public.users%rowtype;
+  assigned uuid;
+  extra jsonb;
+  column_hash text;
+  extra_hash text;
+begin
+  if auth.uid() is null then
+    raise exception 'Inicia sesión para revisar el formato del acceso.';
+  end if;
+  assigned := public.current_negocio_id();
+  if assigned is null then
+    return jsonb_build_object('found', false);
+  end if;
+  select * into profile
+  from public.users
+  where negocio_id = assigned
+    and (
+      lower(trim(username)) = lower(trim(p_identifier))
+      or (email is not null and lower(trim(email)) = lower(trim(p_identifier)))
+    )
+  order by primary_admin desc
+  limit 1;
+  if profile.id is null then
+    return jsonb_build_object('found', false);
+  end if;
+  extra := coalesce(profile.extra_data, '{}'::jsonb);
+  column_hash := coalesce(profile.password_hash, '');
+  extra_hash := coalesce(extra ->> 'password_hash', '');
+  return jsonb_build_object(
+    'found', true,
+    'username', profile.username,
+    'debe_cambiar_password', coalesce(profile.debe_cambiar_password, false),
+    'has_temp_password', coalesce(extra ->> 'temp_password', '') <> '',
+    'column_hash_kind', case
+      when column_hash = '' then 'empty'
+      when lower(column_hash) like 'pbkdf2$%' then split_part(lower(column_hash), '$', 1) || '$' || split_part(lower(column_hash), '$', 2)
+      else 'legacy-or-plain'
+    end,
+    'column_hash_len', length(column_hash),
+    'column_salt_len', length(coalesce(profile.password_salt, '')),
+    'column_hex_lower', column_hash = lower(column_hash),
+    'extra_hash_kind', case
+      when extra_hash = '' then 'empty'
+      when lower(extra_hash) like 'pbkdf2$%' then split_part(lower(extra_hash), '$', 1) || '$' || split_part(lower(extra_hash), '$', 2)
+      else 'legacy-or-plain'
+    end,
+    'extra_hash_len', length(extra_hash),
+    'extra_salt_len', length(coalesce(extra ->> 'password_salt', '')),
+    'column_equals_extra', column_hash <> '' and column_hash = extra_hash and coalesce(profile.password_salt, '') = coalesce(extra ->> 'password_salt', ''),
+    'pin_column_len', length(coalesce(profile.pin_hash, '')),
+    'pin_extra_len', length(coalesce(extra ->> 'pin_hash', '')),
+    'updated_at', profile.updated_at
+  );
 end;
 $$;
 
@@ -1678,11 +1794,14 @@ revoke all on function public.ferrepos_digest_sha256(bytea) from public;
 revoke all on function public.ferrepos_xor_bytea(bytea, bytea) from public;
 revoke all on function public.ferrepos_pbkdf2_sha256(text, text, integer) from public;
 revoke all on function public.ferrepos_verify_secret(text, text, text) from public;
+revoke all on function public.ferrepos_match_stored_secret(text, text, text, text, text) from public;
+revoke all on function public.inspect_employee_secret_format(text) from public;
 grant execute on function public.ferrepos_hmac_sha256(bytea, bytea) to anon, authenticated;
 grant execute on function public.ferrepos_digest_sha256(bytea) to anon, authenticated;
 grant execute on function public.ferrepos_xor_bytea(bytea, bytea) to anon, authenticated;
 grant execute on function public.ferrepos_pbkdf2_sha256(text, text, integer) to anon, authenticated;
 grant execute on function public.ferrepos_verify_secret(text, text, text) to anon, authenticated;
+grant execute on function public.inspect_employee_secret_format(text) to authenticated;
 revoke all on function public.login_employee_profile(text, text, text) from public;
 revoke all on function public.claim_employee_sync(text, text, text) from public;
 revoke all on function public.pull_negocio_rows(text, text, text, text) from public;

@@ -1,10 +1,10 @@
 {
-  "version": "0.1.44",
-  "appVersion": "0044",
+  "version": "0.1.45",
+  "appVersion": "0045",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "El login de empleado acepta correo o usuario sin distinguir mayúsculas ni espacios, y ahora indica si falló el usuario, la contraseña o el PIN.",
-    "Al restablecer el PIN, el nuevo valor se sincroniza a la nube para que el empleado pueda entrar en otro dispositivo.",
-    "En Usuarios y permisos, la ficha muestra la contraseña temporal con botón copiar y el PIN con opción de ocultar o mostrar."
+    "Al restablecer o guardar un usuario, la contraseña y el PIN se suben de inmediato a la nube.",
+    "La descarga de usuarios ya no reemplaza un hash local pendiente por uno anterior de la nube.",
+    "El login de empleado acepta el hash vigente aunque la columna y extra_data no coincidan."
   ]
 }

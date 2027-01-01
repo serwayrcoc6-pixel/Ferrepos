@@ -16,6 +16,25 @@ import type { FreightInfo, PaymentMethod, CreditRules, CapitalKind, AppUser, Cre
 import { checkout, cleanEmail } from './operations'
 import { toStoredImage, type StoredImage } from '../lib/storedImage'
 
+async function pushUserCredentialsNow(userId: number): Promise<void> {
+  if (!isSupabaseConfigured()) return
+  if (!navigator.onLine && !window.ferreposDesktop) {
+    throw new Error('Conéctate a internet para subir la contraseña y el PIN a la nube.')
+  }
+  const { syncNow } = await import('./sync')
+  let result = await syncNow()
+  if (result.skipped) {
+    await new Promise((resolve) => window.setTimeout(resolve, 600))
+    result = await syncNow()
+  }
+  const user = await db.users.get(userId)
+  const stillQueued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === userId).count()
+  if (stillQueued > 0 || user?.syncStatus === 'pending' || user?.pendienteSincronizar) {
+    throw new Error(result.message || 'La contraseña quedó en este dispositivo, pero no se subió a la nube. Sincroniza e inténtalo de nuevo.')
+  }
+  if (!result.ok && !result.skipped) throw new Error(result.message)
+}
+
 const LOGIN_GUARD_KEY = 'ferrepos-login-guard'
 
 function readLoginGuard(): { failures: number; lockedUntil: number } {
@@ -406,6 +425,7 @@ export async function saveUser(input: ContactInfo & {
     }
     await db.users.put({ ...next, photo: await toStoredImage(next.photo) })
     await enqueueSync('users', input.id, 'upsert')
+    await pushUserCredentialsNow(input.id)
     return input.id
   }
 
@@ -449,10 +469,7 @@ export async function saveUser(input: ContactInfo & {
     syncStatus: 'pending',
   })
   await enqueueSync('users', id, 'upsert')
-  if (isSupabaseConfigured() && navigator.onLine) {
-    const { syncPending } = await import('./sync')
-    await syncPending().catch(() => undefined)
-  }
+  await pushUserCredentialsNow(id)
   return id
 }
 
@@ -502,10 +519,16 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
           ? profile.extra_data as Record<string, unknown>
           : {}
         const patch: Partial<AppUser> = {}
-        const pinHash = (typeof profile.pin_hash === 'string' && profile.pin_hash) || (typeof extra.pin_hash === 'string' ? extra.pin_hash : '')
-        const pinSalt = (typeof profile.pin_salt === 'string' && profile.pin_salt) || (typeof extra.pin_salt === 'string' ? extra.pin_salt : '')
-        const passwordHash = (typeof profile.password_hash === 'string' && profile.password_hash) || (typeof extra.password_hash === 'string' ? extra.password_hash : '')
-        const passwordSalt = (typeof profile.password_salt === 'string' && profile.password_salt) || (typeof extra.password_salt === 'string' ? extra.password_salt : '')
+        const pickSecret = (column: unknown, extraValue: unknown) => {
+          const col = typeof column === 'string' ? column : ''
+          const ext = typeof extraValue === 'string' ? extraValue : ''
+          if (col && ext && col !== ext) return ext
+          return ext || col
+        }
+        const pinHash = pickSecret(profile.pin_hash, extra.pin_hash)
+        const pinSalt = pickSecret(profile.pin_salt, extra.pin_salt)
+        const passwordHash = pickSecret(profile.password_hash, extra.password_hash)
+        const passwordSalt = pickSecret(profile.password_salt, extra.password_salt)
         if (pinHash && !local.pinHash) patch.pinHash = pinHash
         if (pinSalt && !local.pinSalt) patch.pinSalt = pinSalt
         if (passwordHash && !local.passwordHash) patch.passwordHash = passwordHash
@@ -577,6 +600,7 @@ export async function completePasswordChange(userId: number, password: string, c
     syncStatus: 'pending',
   })
   await enqueueSync('users', user.id, 'upsert')
+  await pushUserCredentialsNow(user.id)
   const { updateEmployeeTicketPassword } = await import('../lib/employeeCloud')
   updateEmployeeTicketPassword(clean)
   const next = await db.users.get(user.id)
@@ -653,6 +677,7 @@ export async function resetUserPassword(id: number): Promise<{ password: string;
     pendienteSincronizar: true,
   })
   await enqueueSync('users', current.id, 'upsert')
+  await pushUserCredentialsNow(current.id)
   let emailed = false
   if (current.email) {
     try {
@@ -702,6 +727,7 @@ export async function resetUserPin(id: number, newPin: string): Promise<void> {
     pendienteSincronizar: true,
   })
   await enqueueSync('users', current.id, 'upsert')
+  await pushUserCredentialsNow(current.id)
 }
 
 export async function saveRole(input: { id?: number; name: string; permissions: Permission[] }): Promise<number> {

@@ -16,7 +16,7 @@ async function legacyHash(pin: string, salt: string): Promise<string> {
 }
 
 export async function hashPin(pin: string, salt: string): Promise<string> {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits'])
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin.trim()), 'PBKDF2', false, ['deriveBits'])
   const bits = await crypto.subtle.deriveBits(
     {
       name: 'PBKDF2',
@@ -36,11 +36,28 @@ export async function verifyPin(pin: string, salt: string, stored: string): Prom
   if (!saved) return false
   if (/^\d{4}(\d{2})?$/.test(saved)) return saved === clean
   if (!salt) return saved === clean
-  if (saved.startsWith('pbkdf2$')) {
+  if (saved.toLowerCase().startsWith('pbkdf2$')) {
     const next = await hashPin(clean, salt)
-    return next === saved
+    return next.toLowerCase() === saved.toLowerCase()
   }
-  return (await legacyHash(clean, salt)) === saved
+  return (await legacyHash(clean, salt)) === saved.toLowerCase()
+}
+
+export function secretFormatMeta(hash?: string, salt?: string): { kind: string; hashLen: number; saltLen: number; hexLower: boolean | null } {
+  const saved = (hash ?? '').trim()
+  const kind = !saved
+    ? 'empty'
+    : saved.toLowerCase().startsWith('pbkdf2$')
+      ? saved.toLowerCase().split('$').slice(0, 2).join('$')
+      : /^\d{4}(\d{2})?$/.test(saved)
+        ? 'plain-pin'
+        : 'legacy-or-plain'
+  return {
+    kind,
+    hashLen: saved.length,
+    saltLen: (salt ?? '').trim().length,
+    hexLower: saved.toLowerCase().startsWith('pbkdf2$') ? saved === saved.toLowerCase() : null,
+  }
 }
 
 export function pinHashNeedsUpgrade(stored: string): boolean {
