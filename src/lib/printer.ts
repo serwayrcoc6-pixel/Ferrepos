@@ -261,6 +261,14 @@ class EscPos {
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
     const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+    let min = 255
+    let max = 0
+    for (let i = 0; i < pixels.length; i += 4) {
+      const gray = pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114
+      min = Math.min(min, gray)
+      max = Math.max(max, gray)
+    }
+    const span = Math.max(1, max - min)
     const rowBytes = width / 8
     this.raw(0x1d, 0x76, 0x30, 0, rowBytes & 0xff, rowBytes >> 8, canvas.height & 0xff, canvas.height >> 8)
     for (let y = 0; y < canvas.height; y += 1) {
@@ -268,7 +276,9 @@ class EscPos {
         let byte = 0
         for (let bit = 0; bit < 8; bit += 1) {
           const i = (y * width + x + bit) * 4
-          if ((pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3 < 140) byte |= 0x80 >> bit
+          const gray = pixels[i] * 0.299 + pixels[i + 1] * 0.587 + pixels[i + 2] * 0.114
+          const stretched = ((gray - min) / span) * 255
+          if (stretched < 168) byte |= 0x80 >> bit
         }
         this.bytes.push(byte)
       }

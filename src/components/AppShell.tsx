@@ -351,7 +351,8 @@ export function AppShell() {
                 >
                   <Menu className="h-5 w-5" />
                 </button>
-                <div className="min-w-0 md:hidden">
+                <div className="flex min-w-0 items-center gap-2 md:hidden">
+                  <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
                   <p className="truncate text-sm font-semibold">{settings?.storeName ?? 'Ferretería'}</p>
                 </div>
                 <div className="hidden items-center gap-2 md:flex">
@@ -409,15 +410,6 @@ export function AppShell() {
                 <span className="hidden max-w-28 truncate text-[11px] text-slate-400 sm:block">{session.activeRole ? session.user?.roleName : session.user?.name}</span>
               </span>
             </button>
-            <button
-              type="button"
-              onClick={() => navigate('/')}
-              aria-label="Ir a Resumen"
-              title="Resumen"
-              className="rounded-xl p-0.5 hover:bg-white/10"
-            >
-              <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-9 w-9" fallback />
-            </button>
           </div>
         </header>
         <UpdateBanner />
@@ -474,7 +466,10 @@ export function AppShell() {
         <div className={`fixed inset-0 z-40 bg-black/70 ${posMode ? '' : 'md:hidden'}`} onClick={() => setMenuOpen(false)}>
           <div className="panel-solid flex h-full w-[84%] max-w-xs flex-col p-4" onClick={(event) => event.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
-              <p className="font-semibold">{settings?.storeName ?? 'FerrePOS'}</p>
+              <div className="flex min-w-0 items-center gap-2">
+                <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
+                <p className="truncate font-semibold">{settings?.storeName ?? 'FerrePOS'}</p>
+              </div>
               <button type="button" onClick={() => setMenuOpen(false)} className="rounded-full bg-white/10 p-2" aria-label="Cerrar menú">
                 <X className="h-4 w-4" />
               </button>

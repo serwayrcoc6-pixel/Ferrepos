@@ -89,9 +89,22 @@ export async function uploadStoreLogo(logo?: StoredImage): Promise<string | null
   const negocioId = await getNegocioId()
   if (!negocioId) return null
   const path = `${negocioId}/logo.webp`
+  return uploadNamedLogo(logo, path)
+}
+
+export async function uploadTicketLogo(logo?: StoredImage): Promise<string | null> {
+  const negocioId = await getNegocioId()
+  if (!negocioId) return null
+  return uploadNamedLogo(logo, `${negocioId}/ticket-logo.png`)
+}
+
+async function uploadNamedLogo(logo: StoredImage | undefined, path: string): Promise<string | null> {
+  const supabase = getSupabase()
+  const blob = await storedImageToBlob(logo)
+  if (!supabase || !blob) return null
   const { error } = await supabase.storage.from('product-photos').upload(path, blob, {
     upsert: true,
-    contentType: blob.type || 'image/webp',
+    contentType: blob.type || 'image/png',
   })
   if (error) throw error
   return path
@@ -594,7 +607,9 @@ export async function pullCloudData(): Promise<number> {
     const current = await db.settings.get('main')
     const extra = extraDataOf(remoteSettings)
     const logoPath = text(remoteSettings.logo_path) || text(extra.logo_path)
+    const ticketLogoPath = text(extra.ticket_logo_path)
     const logo = (await toStoredImage(current?.logo)) ?? (logoPath ? await downloadStorageImage(logoPath) : undefined)
+    const ticketLogo = (await toStoredImage(current?.ticketLogo)) ?? (ticketLogoPath ? await downloadStorageImage(ticketLogoPath) : undefined)
     const next: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...current,
@@ -617,6 +632,7 @@ export async function pullCloudData(): Promise<number> {
       palette: (text(remoteSettings.palette) || current?.palette || DEFAULT_SETTINGS.palette) as AppSettings['palette'],
       lightPalette: (text(remoteSettings.light_palette) || text(extra.light_palette) || current?.lightPalette) as AppSettings['lightPalette'],
       logo,
+      ticketLogo,
       loyaltySpendStep: remoteSettings.loyalty_spend_step == null ? (current?.loyaltySpendStep ?? DEFAULT_SETTINGS.loyaltySpendStep) : num(remoteSettings.loyalty_spend_step),
       loyaltyPointsPerStep: remoteSettings.loyalty_points_per_step == null ? (current?.loyaltyPointsPerStep ?? DEFAULT_SETTINGS.loyaltyPointsPerStep) : num(remoteSettings.loyalty_points_per_step),
       loyaltyPointValue: remoteSettings.loyalty_point_value == null ? (current?.loyaltyPointValue ?? DEFAULT_SETTINGS.loyaltyPointValue) : num(remoteSettings.loyalty_point_value),
@@ -664,6 +680,7 @@ export async function pushStoreSettings(): Promise<void> {
   if (!settings.negocioId && !settings.storeName && !settings.storeAddress && !settings.storePhone) return
   const negocioId = settings.negocioId || (await getNegocioId())
   const logoPath = settings.logo ? await uploadStoreLogo(settings.logo) : null
+  const ticketLogoPath = settings.ticketLogo ? await uploadTicketLogo(settings.ticketLogo) : null
   const written = await writeCloudRow('settings', {
     id: negocioId || 'main',
     negocio_id: negocioId ?? null,
@@ -717,6 +734,7 @@ export async function pushStoreSettings(): Promise<void> {
       tax_only_with_tax_id: settings.taxOnlyWithTaxId,
       light_palette: settings.lightPalette ?? null,
       logo_path: logoPath,
+      ticket_logo_path: ticketLogoPath,
       pos_style: settings.posStyle,
       quote_note: settings.quoteNote ?? null,
       show_quote_note: Boolean(settings.showQuoteNote),

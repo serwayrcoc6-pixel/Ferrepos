@@ -1,5 +1,5 @@
 import { Copy, RotateCcw } from 'lucide-react'
-import { compressLogo } from '../lib/image'
+import { compressLogo, toThermalLogo } from '../lib/image'
 import { toStoredImage } from '../lib/storedImage'
 import { PDF_FONTS, PDF_KINDS, PDF_TEMPLATES, pdfDesign, sampleFor, templateSecondary } from '../lib/premiumPdf'
 import { DEFAULT_PDF, type AppSettings, type PdfDesign, type PdfFont, type PdfKind } from '../types'
@@ -44,6 +44,15 @@ export function PdfDesigner({ settings, kind, onKind, onChange, onError }: {
       onChange({ logo: await toStoredImage((await compressLogo(file)).blob) })
     } catch (err) {
       onError(err instanceof Error ? err.message : 'No se pudo cargar el logotipo.')
+    }
+  }
+
+  async function handleTicketLogo(file?: File) {
+    if (!file) return
+    try {
+      onChange({ ticketLogo: await toStoredImage((await toThermalLogo(file)).blob) })
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'No se pudo cargar el logotipo térmico.')
     }
   }
 
@@ -117,11 +126,18 @@ export function PdfDesigner({ settings, kind, onKind, onChange, onError }: {
         <div className="flex items-center gap-3">
           <StoreLogo logo={settings.logo} name={settings.storeName} className="h-12 w-12" />
           <label className="cursor-pointer rounded-2xl bg-white/10 px-3 py-2 text-sm">
-            {settings.logo ? 'Cambiar logotipo' : 'Subir logotipo'}
+            Logotipo Principal del Negocio (A color)
             <input type="file" accept="image/*" className="hidden" onChange={(event) => { void handleLogo(event.target.files?.[0]); event.target.value = '' }} />
           </label>
         </div>
-        <Switch label="Mostrar logo" help={settings.logo ? 'Usa el logotipo de tu negocio.' : 'Sube un logotipo para que aparezca en el PDF.'} checked={pdf.showLogo} onChange={(showLogo) => update({ showLogo })} />
+        <div className="flex items-center gap-3">
+          <StoreLogo logo={settings.ticketLogo} name={settings.storeName} className="h-12 w-12 contrast-125 grayscale" fallback />
+          <label className="cursor-pointer rounded-2xl bg-white/10 px-3 py-2 text-sm">
+            Logotipo para Ticket Térmico (Blanco y Negro)
+            <input type="file" accept="image/*" className="hidden" onChange={(event) => { void handleTicketLogo(event.target.files?.[0]); event.target.value = '' }} />
+          </label>
+        </div>
+        <Switch label="Mostrar logo" help={settings.logo ? 'El PDF usa el logotipo principal a color. El ticket térmico usa el logotipo en blanco y negro.' : 'Sube un logotipo para que aparezca en el PDF.'} checked={pdf.showLogo} onChange={(showLogo) => update({ showLogo })} />
         <Switch label="Mostrar nombre del vendedor" help="Indica quién atendió la venta, cotización o compra." checked={pdf.showSeller} onChange={(showSeller) => update({ showSeller })} />
       </div>
 

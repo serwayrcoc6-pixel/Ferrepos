@@ -5,8 +5,9 @@ import { useSession } from '../context/SessionContext'
 import { archiveDownloadReady, downloadYearArchive, listSaleYears, purgeYearSales, sendYearPurgeCode } from '../db/salesArchive'
 import type { MailChallenge } from '../db/mail'
 import { formatMoney } from '../lib/money'
-import { findArchivedSale, paymentLabel, readArchiveFile, type ArchivedSale, type SalesArchiveFile } from '../lib/salesArchive'
+import { archiveMonthGroups, paymentLabel, readArchiveFile, type ArchivedSale, type SalesArchiveFile } from '../lib/salesArchive'
 import { getSettings } from '../db/database'
+import { TicketModal } from './TicketModal'
 
 export function SalesArchivePanel() {
   const session = useSession()
@@ -23,6 +24,9 @@ export function SalesArchivePanel() {
   const [archive, setArchive] = useState<SalesArchiveFile | null>(null)
   const [query, setQuery] = useState('')
   const [found, setFound] = useState<ArchivedSale | null>(null)
+  const [month, setMonth] = useState<number | null>(null)
+  const [day, setDay] = useState<number | null>(null)
+  const [reprint, setReprint] = useState<ArchivedSale | null>(null)
 
   const selected = years.find((item) => item.year === year)
   const money = (value: number) => formatMoney(value, settings?.locale ?? 'es-MX', settings?.currency ?? 'MXN')
@@ -44,7 +48,10 @@ export function SalesArchivePanel() {
     void archiveDownloadReady(year).then(setDownloaded)
   }, [year])
 
-  const detail = useMemo(() => found, [found])
+  const months = useMemo(() => (archive ? archiveMonthGroups(archive, query) : []), [archive, query])
+  const selectedMonth = months.find((item) => item.month === month) ?? null
+  const selectedDay = selectedMonth?.days.find((item) => item.day === day) ?? null
+  const detail = found
 
   if (!session.admin) return null
 
@@ -102,6 +109,9 @@ export function SalesArchivePanel() {
                 const loaded = await readArchiveFile(file)
                 setArchive(loaded)
                 setFound(null)
+                setMonth(null)
+                setDay(null)
+                setReprint(null)
                 setQuery('')
                 setNotice(`Archivo de ${loaded.year} cargado: ${loaded.ticketCount} tickets.`)
               })
@@ -111,13 +121,49 @@ export function SalesArchivePanel() {
         {archive ? (
           <div className="grid gap-3">
             <div className="flex flex-wrap gap-2">
-              <input value={query} onChange={(event) => setQuery(event.target.value)} className="field min-w-48 flex-1" placeholder="Buscar folio o número de ticket" />
-              <button type="button" onClick={() => setFound(findArchivedSale(archive, query) ?? null)} className="rounded-2xl bg-white/10 px-4 py-2 text-sm">Buscar</button>
+              <input value={query} onChange={(event) => { setQuery(event.target.value); setFound(null) }} className="field min-w-48 flex-1" placeholder="Filtro opcional: folio, número o cliente" />
             </div>
-            {query && !detail ? <p className="text-sm text-orange-300">No hay un ticket con ese folio en el archivo cargado.</p> : null}
+            {months.length === 0 ? <p className="text-sm text-orange-300">No hay tickets que coincidan con ese filtro.</p> : (
+              <div className="flex flex-wrap gap-2">
+                {months.map((item) => (
+                  <button key={item.month} type="button" onClick={() => { setMonth(item.month); setDay(null); setFound(null) }} className={`rounded-full px-3 py-2 text-sm ${month === item.month ? 'bg-cyan-400 text-slate-950' : 'bg-white/10'}`}>
+                    {item.label} · {item.ticketCount}
+                  </button>
+                ))}
+              </div>
+            )}
+            {selectedMonth ? (
+              <div className="flex flex-wrap gap-2">
+                {selectedMonth.days.map((item) => (
+                  <button key={item.day} type="button" onClick={() => { setDay(item.day); setFound(null) }} className={`rounded-full px-3 py-2 text-sm ${day === item.day ? 'bg-cyan-400 text-slate-950' : 'bg-white/10'}`}>
+                    {item.day} · {item.ticketCount} {item.ticketCount === 1 ? 'ticket' : 'tickets'}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {selectedDay ? (
+              <div className="grid gap-2">
+                {selectedDay.sales.map((sale) => (
+                  <article key={`${sale.id}-${sale.createdAt}`} className="rounded-2xl bg-slate-950/40 p-3 text-sm">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold">{sale.folio}</p>
+                        <p className="text-slate-400">{sale.time} · {sale.customerName || 'Mostrador'} · {money(sale.total)}</p>
+                        <p className="mt-1 text-slate-300">{sale.items.map((item) => `${item.qty} ${item.name}`).join(', ')}</p>
+                      </div>
+                      <div className="flex gap-2">
+                        <button type="button" onClick={() => setFound(sale)} className="rounded-xl bg-white/10 px-3 py-2 text-xs">Ver detalle</button>
+                        <button type="button" onClick={() => setReprint(sale)} className="rounded-xl bg-cyan-400 px-3 py-2 text-xs font-semibold text-slate-950">Reimprimir</button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            ) : null}
             {detail ? <ArchiveTicket sale={detail} money={money} /> : null}
           </div>
         ) : null}
+        {reprint && settings ? <TicketModal sale={reprint} settings={settings} onClose={() => setReprint(null)} onWidthChange={() => undefined} /> : null}
       </div>
 
       <div className="grid gap-3 rounded-2xl bg-white/5 p-4">

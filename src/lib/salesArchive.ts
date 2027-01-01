@@ -105,10 +105,52 @@ export function parseSalesArchive(raw: unknown): SalesArchiveFile {
 export function findArchivedSale(archive: SalesArchiveFile, query: string): ArchivedSale | undefined {
   const clean = query.trim().toLowerCase()
   if (!clean) return undefined
-  return archive.sales.find((sale) => {
-    const folio = (sale.folio || '').toLowerCase()
-    return folio === clean || folio.includes(clean) || String(sale.id ?? '') === clean
-  })
+  return archive.sales.find((sale) => saleMatchesArchiveQuery(sale, clean))
+}
+
+export function saleMatchesArchiveQuery(sale: ArchivedSale, query: string): boolean {
+  const clean = query.trim().toLowerCase()
+  if (!clean) return true
+  const folio = (sale.folio || '').toLowerCase()
+  const customer = (sale.customerName || '').toLowerCase()
+  return folio === clean || folio.includes(clean) || String(sale.id ?? '') === clean || customer.includes(clean)
+}
+
+export const ARCHIVE_MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
+
+export interface ArchiveMonthGroup {
+  month: number
+  label: string
+  ticketCount: number
+  days: { day: number; ticketCount: number; sales: ArchivedSale[] }[]
+}
+
+export function archiveMonthGroups(archive: SalesArchiveFile, query = ''): ArchiveMonthGroup[] {
+  const months = new Map<number, Map<number, ArchivedSale[]>>()
+  for (const sale of archive.sales) {
+    if (!saleMatchesArchiveQuery(sale, query)) continue
+    const date = new Date(sale.createdAt)
+    const month = date.getMonth()
+    const day = date.getDate()
+    const days = months.get(month) ?? new Map<number, ArchivedSale[]>()
+    const list = days.get(day) ?? []
+    list.push(sale)
+    days.set(day, list)
+    months.set(month, days)
+  }
+  return [...months.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([month, days]) => {
+      const grouped = [...days.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([day, sales]) => ({ day, ticketCount: sales.length, sales: sales.sort((a, b) => a.createdAt - b.createdAt) }))
+      return {
+        month,
+        label: ARCHIVE_MONTHS[month] ?? String(month + 1),
+        ticketCount: grouped.reduce((sum, item) => sum + item.ticketCount, 0),
+        days: grouped,
+      }
+    })
 }
 
 export function paymentLabel(sale: Pick<Sale, 'paymentMethod'>): string {

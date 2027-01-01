@@ -1269,7 +1269,7 @@ export async function saveStoreSettings(settings: AppSettings): Promise<void> {
   assertPermission('adminEdit')
   if (settings.storePhone.trim() && !/^[\d\s()+.-]{5,25}$/.test(settings.storePhone.trim())) throw new Error('Revisa el teléfono del negocio.')
   const current = await getSettings()
-  await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, macros: current.macros })
+  await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), ticketLogo: await toStoredImage(settings.ticketLogo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, macros: current.macros })
   const { pushStoreSettings } = await import('./cloudPull')
   void pushStoreSettings()
 }

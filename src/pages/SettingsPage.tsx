@@ -15,7 +15,7 @@ import { DEFAULT_SETTINGS, getSettings } from '../db/database'
 import { updateOwnPreferences } from '../db/admin'
 import { saveModuleFlag, savePosStyle, saveStoreSettings } from '../db/operations'
 import { CURRENCIES, toSecondary } from '../lib/currency'
-import { compressLogo, formatBytes } from '../lib/image'
+import { compressLogo, formatBytes, toThermalLogo } from '../lib/image'
 import { toStoredImage } from '../lib/storedImage'
 import { formatMoney, parseMoney } from '../lib/money'
 import { applyPalette, applyTheme, isLightPalette, PALETTES, THEME_OPTIONS, type Palette } from '../lib/palette'
@@ -73,6 +73,7 @@ export function SettingsPage() {
   const [appearanceTouched, setAppearanceTouched] = useState(false)
   const [moduleNotice, setModuleNotice] = useState('')
   const [logoInfo, setLogoInfo] = useState('')
+  const [ticketLogoInfo, setTicketLogoInfo] = useState('')
   const [drafts, setDrafts] = useState({
     taxRate: '0',
     exchangeRate: '7.8',
@@ -131,6 +132,20 @@ export function SettingsPage() {
       setLogoInfo(`${compressed.type} · ${formatBytes(compressed.bytes)}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar el logotipo.')
+    }
+  }
+
+  async function handleTicketLogo(file?: File) {
+    if (!file) return
+    setError('')
+    try {
+      const converted = await toThermalLogo(file)
+      const ticketLogo = await toStoredImage(converted.blob)
+      setForm((current) => ({ ...current, ticketLogo }))
+      markDirty()
+      setTicketLogoInfo(`Blanco y negro · ${formatBytes(converted.bytes)}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar el logotipo térmico.')
     }
   }
 
@@ -291,7 +306,7 @@ export function SettingsPage() {
               <div className="flex items-center gap-3">
                 <StoreLogo logo={form.logo} name={form.storeName} className="h-14 w-14" />
                 <label className="cursor-pointer rounded-2xl bg-white/10 px-3 py-2 text-sm">
-                  Cambiar logotipo
+                  Logotipo Principal del Negocio (A color)
                   <input type="file" accept="image/*" className="hidden" onChange={(event) => void handleLogo(event.target.files?.[0])} />
                 </label>
               </div>
@@ -411,6 +426,14 @@ export function SettingsPage() {
             <div className="grid gap-3">
               {session.admin ? <FolioSettingsPanel onPreview={setFolioPreview} /> : null}
               <h3 className="font-semibold">Diseño de Ticket (80/58mm)</h3>
+              <div className="flex items-center gap-3">
+                <StoreLogo logo={form.ticketLogo} name={form.storeName} className="h-14 w-14 contrast-125 grayscale" fallback />
+                <label className="cursor-pointer rounded-2xl bg-white/10 px-3 py-2 text-sm">
+                  Logotipo para Ticket Térmico (Blanco y Negro)
+                  <input type="file" accept="image/*" className="hidden" onChange={(event) => void handleTicketLogo(event.target.files?.[0])} />
+                </label>
+              </div>
+              {ticketLogoInfo ? <p className="text-xs text-slate-400">{ticketLogoInfo}</p> : <p className="text-xs text-slate-400">Se convierte a blanco y negro con contraste alto para impresoras térmicas de 80 mm y 58 mm. El logotipo a color sigue usándose en la barra, el inicio de sesión y los PDF.</p>}
               <div className="flex rounded-full bg-white/5 p-1 text-sm">
                 {([80, 58] as TicketWidth[]).map((width) => (
                   <button key={width} type="button" onClick={() => patch({ ticketWidth: width })} className={`flex-1 rounded-full px-3 py-2 ${form.ticketWidth === width ? 'bg-cyan-400 text-slate-950' : ''}`}>
