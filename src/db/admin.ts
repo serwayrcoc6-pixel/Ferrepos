@@ -71,7 +71,7 @@ export async function loginWithPin(username: string, pin: string): Promise<AppUs
     throw new Error(`Demasiados intentos. Espera ${seconds} segundos.`)
   }
   const user = await findLocalUserByLogin(username)
-  if (!user || !user.active || user.needsLocalPin || !user.pinHash || user.debeCambiarPassword || user.deviceReady === false) {
+  if (!user || !user.active || user.needsLocalPin || !user.pinHash || user.deviceReady === false) {
     const failures = guard.failures + 1
     writeLoginGuard(failures, failures >= 5 ? Date.now() + Math.min(60_000, 5_000 * (failures - 4)) : 0)
     throw new Error('Usuario o PIN incorrecto.')
@@ -134,8 +134,8 @@ export async function loginWithUserId(userId: number, pin: string): Promise<AppU
   assertLoginOpen()
   const user = await db.users.get(userId)
   const cleanPin = pin.trim()
-  if (!user?.active || user.needsLocalPin || !user.pinHash || user.debeCambiarPassword || user.deviceReady === false || !(await verifyPin(cleanPin, user.pinSalt, user.pinHash))) {
-    rejectLogin(user?.debeCambiarPassword || user?.deviceReady === false ? 'Entra con tu usuario o correo, contraseña y PIN para activar este dispositivo.' : 'PIN incorrecto.')
+  if (!user?.active || user.needsLocalPin || !user.pinHash || user.deviceReady === false || !(await verifyPin(cleanPin, user.pinSalt, user.pinHash))) {
+    rejectLogin(user?.deviceReady === false ? 'Entra con tu usuario o correo, contraseña y PIN para activar este dispositivo.' : 'PIN incorrecto.')
   }
   return finishLogin(user, cleanPin)
 }
@@ -143,7 +143,7 @@ export async function loginWithUserId(userId: number, pin: string): Promise<AppU
 export async function loginWithQuickPin(pin: string): Promise<AppUser> {
   assertLoginOpen()
   const cleanPin = pin.trim()
-  const users = (await db.users.toArray()).filter((user) => user.active && user.pinHash && !user.needsLocalPin && !user.debeCambiarPassword && user.deviceReady !== false)
+  const users = (await db.users.toArray()).filter((user) => user.active && user.pinHash && !user.needsLocalPin && user.deviceReady !== false)
   const matches: AppUser[] = []
   for (const user of users) {
     if (await verifyPin(cleanPin, user.pinSalt, user.pinHash)) matches.push(user)
@@ -431,6 +431,7 @@ export async function saveUser(input: ContactInfo & {
       next.pinHash = await hashPin(pin, next.pinSalt)
       next.pinLength = pin.length === 6 ? 6 : 4
       next.accessPin = pin
+      next.pendienteSecretos = true
     }
     if (input.password?.trim()) {
       const password = cleanPassword(input.password)
@@ -439,17 +440,23 @@ export async function saveUser(input: ContactInfo & {
       next.tempPassword = input.mustChangePassword === false ? undefined : password
       next.debeCambiarPassword = input.mustChangePassword !== false
       next.deviceReady = input.mustChangePassword === false ? next.deviceReady : false
+      next.pendienteSecretos = true
     }
     if (current.role === 'admin' && (input.role !== 'admin' || !input.active)) {
       const admins = await db.users.filter((user) => user.role === 'admin' && user.active).count()
       if (admins <= 1) throw new Error('Debe quedar al menos un administrador activo.')
     }
-    await db.users.put({ ...next, photo: await toStoredImage(next.photo) })
+    await db.users.put({ ...next, photo: await toStoredImage(next.photo), syncStatus: 'pending', pendienteSincronizar: true })
     try {
-      await pushUserCredentialsNow(input.id, {
-        pin: input.pin?.trim() || current.accessPin,
-        password: input.password?.trim() || undefined,
-      })
+      if (input.password?.trim() || input.pin?.trim()) {
+        await pushUserCredentialsNow(input.id, {
+          pin: input.pin?.trim() || undefined,
+          password: input.password?.trim() || undefined,
+        })
+      } else {
+        const { pushUserRowNow } = await import('./sync')
+        await pushUserRowNow(input.id)
+      }
     } catch (error) {
       await enqueueSync('users', input.id, 'upsert')
       throw error
@@ -484,6 +491,7 @@ export async function saveUser(input: ContactInfo & {
     tempPassword: input.mustChangePassword === false ? undefined : password,
     debeCambiarPassword: input.mustChangePassword !== false,
     deviceReady: false,
+    pendienteSecretos: true,
     negocioId,
     pendienteSincronizar: true,
     idleLockMinutes: 0,
@@ -740,6 +748,7 @@ export async function resetUserPassword(
     tempPassword: password,
     debeCambiarPassword: true,
     deviceReady: false,
+    pendienteSecretos: true,
     syncStatus: 'pending',
     pendienteSincronizar: true,
   })
@@ -795,6 +804,7 @@ export async function resetUserPin(id: number, newPin: string): Promise<void> {
     pinHash: await hashPin(pin, pinSalt),
     pinLength: pin.length === 6 ? 6 : 4,
     accessPin: pin,
+    pendienteSecretos: true,
     syncStatus: 'pending',
     pendienteSincronizar: true,
   })

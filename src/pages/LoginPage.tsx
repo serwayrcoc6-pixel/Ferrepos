@@ -6,7 +6,7 @@ import { StoreLogo } from '../components/StoreLogo'
 import { UpdateBanner } from '../components/UpdateBanner'
 import { useSession } from '../context/SessionContext'
 import { db, getSettings } from '../db/database'
-import { recoverPasswordWithCode } from '../db/admin'
+import { loginWithPin, loginWithQuickPin, loginWithUserId, recoverPasswordWithCode } from '../db/admin'
 import { requestPasswordChallenge, type MailChallenge } from '../db/mail'
 import { recoverCloudPassword, resolveCloudEmail } from '../lib/cloudAuth'
 import { isPrivateBrowsing } from '../lib/privateMode'
@@ -16,11 +16,11 @@ import type { AppUser } from '../types'
 type AccessView = 'welcome' | 'pin' | 'quick' | 'create' | 'login' | 'recover'
 
 function canQuickLogin(user: AppUser): boolean {
-  return Boolean(user.active && user.pinHash && !user.needsLocalPin && !user.debeCambiarPassword && user.deviceReady !== false)
+  return Boolean(user.active && user.pinHash && !user.needsLocalPin && user.deviceReady !== false)
 }
 
 export function LoginPage() {
-  const { login: loginPin, loginUser, loginQuickPin, createAdmin, loginPasswordPin, completePasswordChange, enterUser } = useSession()
+  const { user: sessionUser, createAdmin, loginPasswordPin, completePasswordChange, enterUser } = useSession()
   const settings = useLiveQuery(() => getSettings())
   const users = useLiveQuery(async () => {
     const list = await db.users.filter(canQuickLogin).toArray()
@@ -51,6 +51,13 @@ export function LoginPage() {
     void db.users.count().then((count) => setHasAnyUser(count > 0))
   }, [users])
 
+  useEffect(() => {
+    if (sessionUser?.debeCambiarPassword) {
+      setPending(sessionUser)
+      setNextPassword({ password: '', confirm: '' })
+    }
+  }, [sessionUser])
+
   const title = useMemo(() => {
     if (view === 'create') return 'Crear cuenta de administrador'
     if (view === 'login') return 'Iniciar sesión'
@@ -75,8 +82,13 @@ export function LoginPage() {
 
   async function submitQuickPin() {
     await run(async () => {
-      if (picked?.id) await loginUser(picked.id, pin)
-      else await loginQuickPin(pin)
+      const user = picked?.id ? await loginWithUserId(picked.id, pin) : await loginWithQuickPin(pin)
+      if (user.debeCambiarPassword) {
+        setPending(user)
+        setNextPassword({ password: '', confirm: '' })
+        return
+      }
+      await enterUser(user)
     })
   }
 
@@ -101,11 +113,17 @@ export function LoginPage() {
           const value = login.login.trim().toLowerCase()
           return user.username === value || (user.email ?? '').toLowerCase() === value
         }).first()
-        if (!local?.deviceReady || local.debeCambiarPassword) {
+        if (!local?.deviceReady) {
           throw new Error('En un dispositivo nuevo escribe también la contraseña.')
         }
-        await loginPin(login.login.trim(), login.pin)
+        const user = await loginWithPin(login.login.trim(), login.pin)
         setLogin((current) => ({ ...current, password: '', pin: '' }))
+        if (user.debeCambiarPassword) {
+          setPending(user)
+          setNextPassword({ password: '', confirm: '' })
+          return
+        }
+        await enterUser(user)
         return
       }
       const user = await loginPasswordPin({ ...login, login: login.login.trim(), password: login.password.trim() })

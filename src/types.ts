@@ -834,6 +834,7 @@ export interface AppUser {
   syncStatus: SyncStatus
   negocioId?: string
   pendienteSincronizar?: boolean
+  pendienteSecretos?: boolean
 }
 
 export interface Partner {

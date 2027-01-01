@@ -173,6 +173,7 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     existing && (
       existing.syncStatus === 'pending'
       || existing.pendienteSincronizar
+      || existing.pendienteSecretos
       || userCredentialsHeld(existing.id)
       || (localTempMatches && !remoteTempMatches)
     ),
@@ -208,6 +209,7 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     createdAt: existing?.createdAt ?? stamp(row.created_at),
     syncStatus: pendingLocal ? 'pending' : 'synced',
     pendienteSincronizar: pendingLocal ? true : false,
+    pendienteSecretos: pendingLocal ? Boolean(existing?.pendienteSecretos) : false,
     passwordSalt: pendingLocal
       ? (existing?.passwordSalt || remotePasswordSalt || undefined)
       : (remotePasswordSalt || existing?.passwordSalt || undefined),

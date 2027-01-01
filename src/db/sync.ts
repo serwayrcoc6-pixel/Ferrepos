@@ -132,12 +132,8 @@ function userPayload(user: AppUser, extras: Record<string, unknown> = {}) {
     email_notifications: Boolean(user.emailNotifications),
     pin_length: user.pinLength ?? null,
     debe_cambiar_password: Boolean(user.debeCambiarPassword),
-    ...(isBcryptHash(user.pinHash) ? { pin_salt: 'bcrypt', pin_hash: user.pinHash } : {}),
-    ...(isBcryptHash(user.passwordHash) ? { password_salt: 'bcrypt', password_hash: user.passwordHash } : {}),
     extra_data: {
       pin_length: user.pinLength ?? null,
-      ...(isBcryptHash(user.pinHash) ? { pin_salt: 'bcrypt', pin_hash: user.pinHash } : {}),
-      ...(isBcryptHash(user.passwordHash) ? { password_salt: 'bcrypt', password_hash: user.passwordHash } : {}),
     },
     ...extras,
   }
@@ -163,6 +159,10 @@ export function formatSyncError(error: unknown): string {
       .map((part) => (typeof part === 'string' ? part.trim() : ''))
       .filter(Boolean)
     if (parts.length) return parts.join(' · ')
+  }
+  const text = typeof error === 'object' && error && 'message' in error ? String((error as { message?: unknown }).message ?? '') : ''
+  if (/57014|statement timeout/i.test(text)) {
+    return 'La nube tardó demasiado en guardar. Revisa internet e inténtalo de nuevo.'
   }
   return 'Error de sincronización'
 }
@@ -1071,15 +1071,102 @@ async function pushLocalSnapshot(): Promise<void> {
     })
     if (error) throw error
   }
-  const users = await db.users.toArray()
-  for (const user of users) {
-    if (!user.id) continue
-    await pushUserRowNow(user.id)
+  const users = (await db.users.toArray()).filter((user) => Boolean(user.id))
+  for (let index = 0; index < users.length; index += 3) {
+    const batch = users.slice(index, index + 3)
+    await pushUserProfilesBatch(batch)
   }
 }
 
 export async function pendingSyncCount(): Promise<number> {
   return db.syncQueue.count()
+}
+
+function cloudNetworkError(error: unknown): Error {
+  const message = formatSyncError(error)
+  if (/57014|statement timeout|Failed to fetch|NetworkError|fetch failed|timeout/i.test(message)) {
+    return new Error('No se pudo guardar en la nube por un error de red o tiempo de espera. Revisa internet e inténtalo de nuevo.')
+  }
+  return new Error(message)
+}
+
+async function writeUserProfile(user: AppUser, extras: Record<string, unknown> = {}): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase) throw new Error('Supabase no está configurado.')
+  const payload = userPayload(user, extras)
+  const session = await supabase.auth.getSession()
+  if (session.data.session) {
+    const rpc = await supabase.rpc('push_user_profile', { p_row: payload })
+    if (!rpc.error) return
+    if (rpc.error.code !== 'PGRST202' && !/could not find the function/i.test(rpc.error.message ?? '')) {
+      throw cloudNetworkError(rpc.error)
+    }
+  }
+  const { error } = await writeCloudRow('users', payload)
+  if (error) throw cloudNetworkError(error)
+}
+
+async function pushUserSecretsNow(user: AppUser, secrets?: { password?: string | null; pin?: string | null }): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase || !user.id) return
+  const session = await supabase.auth.getSession()
+  if (!session.data.session?.user.email) return
+  const password = secrets?.password?.trim() || (user.pendienteSecretos ? user.tempPassword : '') || ''
+  const pin = secrets?.pin?.trim() || (user.pendienteSecretos ? user.accessPin : '') || ''
+  if (!password && !pin && secrets === undefined && !user.pendienteSecretos) return
+  const { setUserLoginSecrets } = await import('../lib/cloudAuth')
+  const remote = await setUserLoginSecrets({
+    username: user.username,
+    email: user.email,
+    localId: user.id,
+    password: password || null,
+    pin: pin || null,
+    pinLength: user.pinLength ?? (pin.length === 6 ? 6 : pin ? 4 : null),
+    debeCambiarPassword: Boolean(user.debeCambiarPassword),
+  }).catch((error: unknown) => {
+    throw cloudNetworkError(error)
+  })
+  const remotePasswordHash = typeof remote.password_hash === 'string' ? remote.password_hash : ''
+  const remotePinHash = typeof remote.pin_hash === 'string' ? remote.pin_hash : ''
+  if (password && (!isBcryptHash(remotePasswordHash) || !(await verifyPin(password, 'bcrypt', remotePasswordHash)))) {
+    throw new Error('La nube no confirmó la contraseña nueva del empleado.')
+  }
+  if (pin && (!isBcryptHash(remotePinHash) || !(await verifyPin(pin, 'bcrypt', remotePinHash)))) {
+    throw new Error('La nube no confirmó el PIN nuevo del empleado.')
+  }
+  if (typeof remote.debe_cambiar_password === 'boolean' && remote.debe_cambiar_password !== Boolean(user.debeCambiarPassword)) {
+    throw new Error('La nube no confirmó si el empleado debe cambiar la contraseña al entrar.')
+  }
+  await db.users.update(user.id, {
+    ...(remotePasswordHash ? { passwordHash: remotePasswordHash, passwordSalt: 'bcrypt' } : {}),
+    ...(remotePinHash ? { pinHash: remotePinHash, pinSalt: 'bcrypt' } : {}),
+    debeCambiarPassword: Boolean(user.debeCambiarPassword),
+    pendienteSecretos: false,
+  })
+}
+
+async function pushUserProfilesBatch(users: AppUser[]): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase || !users.length) return
+  const session = await supabase.auth.getSession()
+  if (session.data.session) {
+    const rpc = await supabase.rpc('push_user_profiles', { p_rows: users.map((user) => userPayload(user)) })
+    if (!rpc.error) {
+      for (const user of users) {
+        if (!user.id) continue
+        if (user.pendienteSecretos) await pushUserRowNow(user.id)
+        else await db.users.update(user.id, { syncStatus: 'synced', pendienteSincronizar: false })
+      }
+      return
+    }
+    if (rpc.error.code !== 'PGRST202' && !/could not find the function/i.test(rpc.error.message ?? '')) {
+      throw cloudNetworkError(rpc.error)
+    }
+  }
+  for (const user of users) {
+    if (!user.id) continue
+    await pushUserRowNow(user.id)
+  }
 }
 
 export async function pushUserRowNow(userId: number, secrets?: { password?: string | null; pin?: string | null }): Promise<void> {
@@ -1091,43 +1178,28 @@ export async function pushUserRowNow(userId: number, secrets?: { password?: stri
   holdUserCredentials(user.id)
   const { ignoreOwnCloudWrites } = await import('./cloudNotice')
   ignoreOwnCloudWrites()
-  const { error } = await writeCloudRow('users', userPayload(user))
-  if (error) throw new Error(formatSyncError(error))
   const session = await supabase.auth.getSession()
   const adminSession = Boolean(session.data.session?.user.email)
-  const password = secrets?.password?.trim() || user.tempPassword || ''
-  const pin = secrets?.pin?.trim() || user.accessPin || ''
-  if (adminSession && (password || pin)) {
-    const { setUserLoginSecrets } = await import('../lib/cloudAuth')
-    const remote = await setUserLoginSecrets({
-      username: user.username,
-      email: user.email,
-      localId: user.id,
-      password: password || null,
-      pin: pin || null,
-      pinLength: user.pinLength ?? (pin.length === 6 ? 6 : pin ? 4 : null),
-      debeCambiarPassword: Boolean(user.debeCambiarPassword),
-    })
-    const remotePasswordHash = typeof remote.password_hash === 'string' ? remote.password_hash : ''
-    const remotePinHash = typeof remote.pin_hash === 'string' ? remote.pin_hash : ''
-    if (password && (!isBcryptHash(remotePasswordHash) || !(await verifyPin(password, 'bcrypt', remotePasswordHash)))) {
-      throw new Error('La nube no confirmó la contraseña nueva del empleado.')
+  const savingSecrets = Boolean(secrets?.password?.trim() || secrets?.pin?.trim() || user.pendienteSecretos)
+  try {
+    if (adminSession && savingSecrets) {
+      try {
+        await pushUserSecretsNow(user, secrets)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : ''
+        if (!/no encontramos ese usuario/i.test(message)) throw error
+        await writeUserProfile(user)
+        const created = await db.users.get(user.id)
+        if (created) await pushUserSecretsNow(created, secrets)
+      }
     }
-    if (pin && (!isBcryptHash(remotePinHash) || !(await verifyPin(pin, 'bcrypt', remotePinHash)))) {
-      throw new Error('La nube no confirmó el PIN nuevo del empleado.')
-    }
-    await db.users.update(user.id, {
-      ...(remotePasswordHash ? { passwordHash: remotePasswordHash, passwordSalt: 'bcrypt' } : {}),
-      ...(remotePinHash ? { pinHash: remotePinHash, pinSalt: 'bcrypt' } : {}),
-      syncStatus: 'synced',
-      pendienteSincronizar: false,
-    })
-  } else {
-    await db.users.update(user.id, { syncStatus: 'synced', pendienteSincronizar: false })
+    await writeUserProfile(user)
+    await db.users.update(user.id, { syncStatus: 'synced', pendienteSincronizar: false, pendienteSecretos: false })
+    const queued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === user.id).toArray()
+    await db.syncQueue.bulkDelete(queued.map((item) => item.id!).filter(Boolean))
+  } finally {
+    releaseUserCredentials(user.id)
   }
-  const queued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === user.id).toArray()
-  await db.syncQueue.bulkDelete(queued.map((item) => item.id!).filter(Boolean))
-  releaseUserCredentials(user.id)
 }
 
 export async function pushNewAdminProfile(userId: number): Promise<void> {

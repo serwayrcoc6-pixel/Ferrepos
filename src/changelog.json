@@ -1,10 +1,10 @@
 {
-  "version": "0.1.50",
-  "appVersion": "0050",
+  "version": "0.1.51",
+  "appVersion": "0051",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "Guardar la contraseña personal ya no se queda esperando: el cambio queda en el dispositivo y la nube actualiza solo la fila del empleado con bcrypt rápido.",
-    "Al crear o editar un usuario, el administrador puede escribir la contraseña o generarla, y decidir si se pide cambiarla al entrar.",
-    "En un dispositivo nuevo se entra con correo o usuario, contraseña y PIN. Si la cuenta ya está vinculada, basta el usuario o correo y el PIN, o la tarjeta del perfil."
+    "Guardar o generar una contraseña en Usuarios llama primero a la nube por esa sola cuenta, sin esperar la sincronización general.",
+    "La sincronización de usuarios ya no reescribe hashes de contraseña ni PIN, y envía los perfiles en lotes pequeños.",
+    "Si la casilla de cambiar contraseña al entrar está marcada, el empleado ve Actualiza tu contraseña temporal aunque entre con su tarjeta y el PIN."
   ]
 }
