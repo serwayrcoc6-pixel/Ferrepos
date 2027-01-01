@@ -3,7 +3,7 @@ import { assertSignedIn } from '../lib/access'
 import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser, CreditAccount, Product, Sale } from '../types'
-import { writeCloudRow, writeSaleCloud } from './cloudWrite'
+import { isCloudBackoffError, writeCloudRow, writeSaleCloud } from './cloudWrite'
 import { storedImageToBlob } from '../lib/storedImage'
 import { currentPullRun, isPullingFromCloud } from './syncLock'
 
@@ -16,6 +16,30 @@ export interface SyncResult {
 }
 
 const LAST_SYNC_KEY = 'last-sync-at'
+const SYNC_BACKOFF_MIN_MS = 15_000
+const SYNC_BACKOFF_MAX_MS = 5 * 60_000
+
+let syncBackoffUntil = 0
+let syncBackoffMs = SYNC_BACKOFF_MIN_MS
+
+export function syncBackoffActive(): boolean {
+  return Date.now() < syncBackoffUntil
+}
+
+export function syncBackoffRemainingMs(): number {
+  return Math.max(0, syncBackoffUntil - Date.now())
+}
+
+function noteSyncSuccess(): void {
+  syncBackoffUntil = 0
+  syncBackoffMs = SYNC_BACKOFF_MIN_MS
+}
+
+function noteSyncFailure(error: unknown): void {
+  if (!isCloudBackoffError(error) && !isCloudBackoffError({ message: formatSyncError(error) })) return
+  syncBackoffUntil = Date.now() + syncBackoffMs
+  syncBackoffMs = Math.min(syncBackoffMs * 2, SYNC_BACKOFF_MAX_MS)
+}
 
 function productPayload(product: Product) {
   return {
@@ -437,10 +461,18 @@ async function pushQueueItem(itemId: number): Promise<void> {
 let syncRun: Promise<SyncResult> | null = null
 let forced = false
 
-export async function syncPending(options: { shouldContinue?: () => boolean } = {}): Promise<SyncResult> {
+export async function syncPending(options: { shouldContinue?: () => boolean; ignoreBackoff?: boolean } = {}): Promise<SyncResult> {
   assertSignedIn()
   if (isPullingFromCloud()) {
     return { ok: true, skipped: true, pushed: 0, message: 'Descarga en curso. El envío espera a que termine.' }
+  }
+  if (!options.ignoreBackoff && syncBackoffActive()) {
+    return {
+      ok: false,
+      skipped: true,
+      pushed: 0,
+      message: `La sincronización espera ${Math.ceil(syncBackoffRemainingMs() / 1000)} s tras un error 400 de la nube.`,
+    }
   }
   if (!options.shouldContinue) forced = true
   if (!syncRun) syncRun = runSync(options.shouldContinue).finally(() => { syncRun = null; forced = false })
@@ -495,6 +527,7 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
       pushed += 1
     } catch (error) {
       const message = formatSyncError(error)
+      noteSyncFailure(error)
       await db.syncQueue.update(item.id, {
         attempts: item.attempts + 1,
         lastError: message,
@@ -514,6 +547,7 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
     const { countPendingNoticeUploads, clearCloudChanges, markCloudChanges } = await import('./cloudNotice')
     if ((await countPendingNoticeUploads()) === 0) clearCloudChanges()
     else markCloudChanges()
+    noteSyncSuccess()
     return {
       ok: true,
       skipped: false,
@@ -523,6 +557,7 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
         : pushed === 0 ? 'Nada pendiente por sincronizar.' : `Se enviaron ${pushed} cambios.`,
     }
   } catch (error) {
+    noteSyncFailure(error)
     return { ok: false, skipped: false, pushed, message: `Error de sincronización: ${formatSyncError(error)}` }
   }
 }
@@ -530,20 +565,21 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
 export async function syncNow(): Promise<SyncResult> {
   const pulling = currentPullRun()
   if (pulling) await pulling.catch(() => undefined)
-  return syncPending()
+  return syncPending({ ignoreBackoff: true })
 }
 
 let flushTimer: number | undefined
 export function flushCloudSoon(): void {
   if (typeof window === 'undefined') return
   window.clearTimeout(flushTimer)
+  const wait = Math.max(350, syncBackoffRemainingMs())
   flushTimer = window.setTimeout(() => {
-    if (isPullingFromCloud()) {
+    if (isPullingFromCloud() || syncBackoffActive()) {
       flushCloudSoon()
       return
     }
     void syncPending().catch(() => undefined)
-  }, 350)
+  }, wait)
 }
 
 async function pushLocalSnapshot(): Promise<void> {
@@ -1049,6 +1085,40 @@ async function pushLocalSnapshot(): Promise<void> {
 
 export async function pendingSyncCount(): Promise<number> {
   return db.syncQueue.count()
+}
+
+export async function pushUserRowNow(userId: number): Promise<void> {
+  const supabase = getSupabase()
+  if (!supabase || !isSupabaseConfigured()) return
+  const user = await db.users.get(userId)
+  if (!user?.id) throw new Error('No se encontró el usuario para subirlo a la nube.')
+  const { holdUserCredentials, releaseUserCredentials } = await import('./credentialLock')
+  holdUserCredentials(user.id)
+  const { error } = await writeCloudRow('users', userPayload(user))
+  if (error) throw new Error(formatSyncError(error))
+  const negocioId = user.negocioId || (await getNegocioId())
+  let query = supabase.from('users').select('password_hash, password_salt, pin_hash, pin_salt, extra_data, debe_cambiar_password').eq('local_id', user.id)
+  if (negocioId) query = query.eq('negocio_id', negocioId)
+  const remote = await query.maybeSingle()
+  if (remote.error) throw new Error(formatSyncError(remote.error))
+  if (!remote.data) throw new Error('La nube no devolvió el usuario recién guardado.')
+  const extra = remote.data?.extra_data && typeof remote.data.extra_data === 'object' && !Array.isArray(remote.data.extra_data)
+    ? remote.data.extra_data as Record<string, unknown>
+    : {}
+  const remoteHash = (typeof remote.data?.password_hash === 'string' && remote.data.password_hash)
+    || (typeof extra.password_hash === 'string' ? extra.password_hash : '')
+  const remoteSalt = (typeof remote.data?.password_salt === 'string' && remote.data.password_salt)
+    || (typeof extra.password_salt === 'string' ? extra.password_salt : '')
+  if (user.passwordHash && remoteHash !== user.passwordHash) {
+    throw new Error('La nube no confirmó el hash nuevo de la contraseña.')
+  }
+  if (user.passwordSalt && remoteSalt && remoteSalt !== user.passwordSalt) {
+    throw new Error('La nube no confirmó el salt nuevo de la contraseña.')
+  }
+  await db.users.update(user.id, { syncStatus: 'synced', pendienteSincronizar: false })
+  const queued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === user.id).toArray()
+  await db.syncQueue.bulkDelete(queued.map((item) => item.id!).filter(Boolean))
+  releaseUserCredentials(user.id)
 }
 
 export async function pushNewAdminProfile(userId: number): Promise<void> {

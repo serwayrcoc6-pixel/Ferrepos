@@ -21,18 +21,15 @@ async function pushUserCredentialsNow(userId: number): Promise<void> {
   if (!navigator.onLine && !window.ferreposDesktop) {
     throw new Error('Conéctate a internet para subir la contraseña y el PIN a la nube.')
   }
-  const { syncNow } = await import('./sync')
-  let result = await syncNow()
-  if (result.skipped) {
-    await new Promise((resolve) => window.setTimeout(resolve, 600))
-    result = await syncNow()
-  }
+  const { holdUserCredentials } = await import('./credentialLock')
+  holdUserCredentials(userId)
+  const { pushUserRowNow } = await import('./sync')
+  await pushUserRowNow(userId)
   const user = await db.users.get(userId)
   const stillQueued = await db.syncQueue.where('entity').equals('users').filter((item) => item.localId === userId).count()
   if (stillQueued > 0 || user?.syncStatus === 'pending' || user?.pendienteSincronizar) {
-    throw new Error(result.message || 'La contraseña quedó en este dispositivo, pero no se subió a la nube. Sincroniza e inténtalo de nuevo.')
+    throw new Error('La contraseña quedó en este dispositivo, pero no se subió a la nube. Sincroniza e inténtalo de nuevo.')
   }
-  if (!result.ok && !result.skipped) throw new Error(result.message)
 }
 
 const LOGIN_GUARD_KEY = 'ferrepos-login-guard'
@@ -424,8 +421,12 @@ export async function saveUser(input: ContactInfo & {
       if (admins <= 1) throw new Error('Debe quedar al menos un administrador activo.')
     }
     await db.users.put({ ...next, photo: await toStoredImage(next.photo) })
-    await enqueueSync('users', input.id, 'upsert')
-    await pushUserCredentialsNow(input.id)
+    try {
+      await pushUserCredentialsNow(input.id)
+    } catch (error) {
+      await enqueueSync('users', input.id, 'upsert')
+      throw error
+    }
     return input.id
   }
 
@@ -468,8 +469,12 @@ export async function saveUser(input: ContactInfo & {
     createdAt: Date.now(),
     syncStatus: 'pending',
   })
-  await enqueueSync('users', id, 'upsert')
-  await pushUserCredentialsNow(id)
+  try {
+    await pushUserCredentialsNow(id)
+  } catch (error) {
+    await enqueueSync('users', id, 'upsert')
+    throw error
+  }
   return id
 }
 
@@ -657,7 +662,10 @@ export async function updateOwnPreferences(input: { photo?: StoredImage | null; 
   if (input.contact || input.name !== undefined) await enqueueSync('users', actor.id, 'upsert')
 }
 
-export async function resetUserPassword(id: number): Promise<{ password: string; emailed: boolean }> {
+export async function resetUserPassword(
+  id: number,
+  hooks?: { onLocalSaved?: (password: string) => void | Promise<void> },
+): Promise<{ password: string; emailed: boolean }> {
   assertAdmin()
   const current = await db.users.get(id)
   if (!current?.id) throw new Error('El usuario ya no existe.')
@@ -665,8 +673,10 @@ export async function resetUserPassword(id: number): Promise<{ password: string;
     throw new Error('La contraseña del administrador principal se cambia desde su propia cuenta.')
   }
   const { generateTempPassword } = await import('../lib/cloudAuth')
+  const { holdUserCredentials } = await import('./credentialLock')
   const password = generateTempPassword()
   const passwordSalt = newSalt()
+  holdUserCredentials(current.id)
   await db.users.update(current.id, {
     passwordSalt,
     passwordHash: await hashPin(password, passwordSalt),
@@ -676,8 +686,13 @@ export async function resetUserPassword(id: number): Promise<{ password: string;
     syncStatus: 'pending',
     pendienteSincronizar: true,
   })
-  await enqueueSync('users', current.id, 'upsert')
-  await pushUserCredentialsNow(current.id)
+  await hooks?.onLocalSaved?.(password)
+  try {
+    await pushUserCredentialsNow(current.id)
+  } catch (error) {
+    await enqueueSync('users', current.id, 'upsert')
+    throw error
+  }
   let emailed = false
   if (current.email) {
     try {
@@ -726,8 +741,12 @@ export async function resetUserPin(id: number, newPin: string): Promise<void> {
     syncStatus: 'pending',
     pendienteSincronizar: true,
   })
-  await enqueueSync('users', current.id, 'upsert')
-  await pushUserCredentialsNow(current.id)
+  try {
+    await pushUserCredentialsNow(current.id)
+  } catch (error) {
+    await enqueueSync('users', current.id, 'upsert')
+    throw error
+  }
 }
 
 export async function saveRole(input: { id?: number; name: string; permissions: Permission[] }): Promise<number> {

@@ -12,6 +12,7 @@ import { recordWasPurged, saleWasPurged } from './salesArchive'
 import { cleanupDuplicateSales, saleFingerprint } from './saleDuplicates'
 import { beginCloudPull, currentPullRun, endCloudPull, setPullRun } from './syncLock'
 import { readEmployeeTicket } from '../lib/employeeCloud'
+import { userCredentialsHeld } from './credentialLock'
 
 type Row = Record<string, unknown>
 
@@ -151,7 +152,7 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
   const remotePinLength = num(row.pin_length) || num(extra.pin_length)
   const remoteTempPassword = text(extra.temp_password)
   const remoteAccessPin = text(extra.access_pin)
-  const pendingLocal = Boolean(existing && (existing.syncStatus === 'pending' || existing.pendienteSincronizar))
+  const pendingLocal = Boolean(existing && (existing.syncStatus === 'pending' || existing.pendienteSincronizar || userCredentialsHeld(existing.id)))
   const remotePasswordSalt = pickCloudSecret(text(row.password_salt), text(extra.password_salt))
   const remotePasswordHash = pickCloudSecret(text(row.password_hash), text(extra.password_hash))
   const remotePinSaltPicked = pickCloudSecret(text(row.pin_salt), text(extra.pin_salt))

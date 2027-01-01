@@ -46,6 +46,10 @@ function schedulePull(table?: string) {
         const remote = await detectRemoteChanges().catch(() => false)
         if (remote) markCloudChanges()
       }
+      if (table === 'users') {
+        await pullCloudData().catch(() => undefined)
+        return
+      }
       await pullCloudData().catch(() => undefined)
       await settleCloudNotice()
     })()

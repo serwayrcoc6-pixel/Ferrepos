@@ -52,6 +52,7 @@ export function UsersPage() {
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState(false)
   const [resetPassword, setResetPassword] = useState('')
+  const [resettingPassword, setResettingPassword] = useState(false)
   const [showPin, setShowPin] = useState(false)
   const [customize, setCustomize] = useState(true)
   const [roleOpen, setRoleOpen] = useState(false)
@@ -187,19 +188,32 @@ export function UsersPage() {
   }
 
   async function handleResetPassword() {
-    if (!editing?.id) return
+    if (!editing?.id || resettingPassword) return
     setError('')
+    setNotice('')
+    setResettingPassword(true)
     try {
-      const result = await resetUserPassword(editing.id)
+      const result = await resetUserPassword(editing.id, {
+        onLocalSaved: async (password) => {
+          const saved = await db.users.get(editing.id!)
+          if (saved) startEdit(saved)
+          setResetPassword(password)
+        },
+      })
       const saved = await db.users.get(editing.id)
       if (saved) startEdit(saved)
       setResetPassword(result.password)
       await copyPassword(result.password)
       setNotice(result.emailed
-        ? `Contraseña temporal generada y enviada a ${editing.email}. ¡Copiada!`
-        : `Contraseña temporal generada. Cópiala o envíala a ${editing.email || 'el empleado'}.`)
+        ? `Contraseña temporal generada, subida a la nube y enviada a ${editing.email}. ¡Copiada!`
+        : `Contraseña temporal generada y subida a la nube. Cópiala o envíala a ${editing.email || 'el empleado'}.`)
     } catch (err) {
+      const saved = editing.id ? await db.users.get(editing.id) : undefined
+      if (saved) startEdit(saved)
+      if (saved?.tempPassword) setResetPassword(saved.tempPassword)
       setError(err instanceof Error ? err.message : 'No se pudo restablecer la contraseña.')
+    } finally {
+      setResettingPassword(false)
     }
   }
 
@@ -422,13 +436,13 @@ export function UsersPage() {
               <div className="rounded-2xl bg-white/5 p-3">
                 <p className="text-sm font-medium">Restablecer contraseña</p>
                 <p className="mt-1 text-xs text-slate-400">Si el empleado olvidó su contraseña, genera una temporal. Deberá cambiarla al entrar.</p>
-                <button type="button" onClick={() => void handleResetPassword()} className="mt-2 rounded-2xl bg-white/10 px-3 py-2 text-sm">Restablecer contraseña (Generar nueva temporal)</button>
+                <button type="button" disabled={resettingPassword} onClick={() => void handleResetPassword()} className="mt-2 rounded-2xl bg-white/10 px-3 py-2 text-sm disabled:opacity-40">{resettingPassword ? 'Guardando y subiendo...' : 'Restablecer contraseña (Generar nueva temporal)'}</button>
                 {resetPassword || editing.tempPassword ? (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <p className="text-sm text-cyan-200">Contraseña temporal: {resetPassword || editing.tempPassword}</p>
                     <button type="button" onClick={() => void copyPassword(resetPassword || editing.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
                     <a
-                      href={editing.email ? `mailto:${encodeURIComponent(editing.email)}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${editing.username}\nContraseña temporal: ${resetPassword}\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`)}` : undefined}
+                      href={editing.email ? `mailto:${encodeURIComponent(editing.email)}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${editing.username}\nContraseña temporal: ${resetPassword || editing.tempPassword || ''}\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`)}` : undefined}
                       className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${editing.email ? '' : 'pointer-events-none opacity-40'}`}
                     >
                       Enviar por correo

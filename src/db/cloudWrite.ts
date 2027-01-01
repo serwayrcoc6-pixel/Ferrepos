@@ -3,10 +3,38 @@ import { readEmployeeTicket } from '../lib/employeeCloud'
 import { getSupabase } from '../lib/supabase'
 import { missingCloudColumn, sanitizeCloudPayload, stripMissingCloudColumn } from './cloudColumns'
 
-type CloudError = { code?: string; message?: string; details?: string; hint?: string } | null
+type CloudError = { code?: string; message?: string; details?: string; hint?: string; status?: number } | null
+
+const unsupportedConflicts = new Map<string, Set<string>>()
 
 function isSchemaMiss(error: CloudError): boolean {
   return Boolean(error && (error.code === 'PGRST204' || error.code === '42703' || missingCloudColumn(error)))
+}
+
+export function isOnConflictMiss(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const item = error as { code?: unknown; message?: unknown; details?: unknown; hint?: unknown }
+  const text = [item.code, item.message, item.details, item.hint].filter((part) => typeof part === 'string').join(' ')
+  return item.code === '42P10' || /42P10|no unique or exclusion constraint matching the ON CONFLICT/i.test(text)
+}
+
+export function isCloudBackoffError(error: unknown): boolean {
+  if (isOnConflictMiss(error)) return true
+  if (!error || typeof error !== 'object') return false
+  const item = error as { code?: unknown; message?: unknown; status?: unknown; details?: unknown }
+  if (item.status === 400 || item.code === '400') return true
+  const text = [item.code, item.message, item.details].filter((part) => typeof part === 'string').join(' ')
+  return /\b400\b|Bad Request/i.test(text)
+}
+
+function conflictUnsupported(table: string, onConflict: string): boolean {
+  return unsupportedConflicts.get(table)?.has(onConflict) ?? false
+}
+
+function rememberUnsupportedConflict(table: string, onConflict: string): void {
+  const current = unsupportedConflicts.get(table) ?? new Set<string>()
+  current.add(onConflict)
+  unsupportedConflicts.set(table, current)
 }
 
 export async function stampTenant(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -83,10 +111,15 @@ export async function writeCloudRow(
       if (!result.error) return { data: (result.data as Record<string, unknown> | null) ?? null, error: null }
       lastError = result.error
     } else {
-      for (const onConflict of conflicts) {
+      const usableConflicts = conflicts.filter((onConflict) => !conflictUnsupported(table, onConflict))
+      for (const onConflict of usableConflicts.length ? usableConflicts : conflicts) {
         const result = await supabase.from(table).upsert(current, { onConflict }).select('id').maybeSingle()
         if (!result.error) return { data: (result.data as Record<string, unknown> | null) ?? null, error: null }
         lastError = result.error
+        if (isOnConflictMiss(result.error)) {
+          rememberUnsupportedConflict(table, onConflict)
+          continue
+        }
         if (isSchemaMiss(result.error)) break
       }
     }
