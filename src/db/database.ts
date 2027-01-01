@@ -327,6 +327,41 @@ export class FerrePOSDatabase extends Dexie {
     this.version(13).stores({
       campaigns: '++id, couponCode, endsAt, updatedAt',
     })
+    this.version(14).stores({
+      products:
+        '++id, barcode, name, category, brand, warehouse, stock, minStock, expiresAt, updatedAt, syncStatus, remoteId',
+      sales: '++id, createdAt, paymentMethod, shiftId, customerId, cashierId, syncStatus, remoteId',
+      credits: '++id, customerName, updatedAt, syncStatus, remoteId',
+      creditPayments: '++id, customerId, customerName, shiftId, createdAt',
+      shifts: '++id, status, openedAt, closedAt',
+      cashMovements: '++id, shiftId, createdAt, kind',
+      suppliers: '++id, name, balance, updatedAt',
+      purchases: '++id, supplierId, createdAt, paymentStatus',
+      stockMoves: '++id, productId, createdAt, type',
+      syncQueue: '++id, entity, localId, createdAt',
+      settings: 'id',
+      meta: 'key',
+      users: '++id, username, role, active, roleId',
+      partners: '++id, name, active',
+      customers: '++id, name, phone, points, updatedAt',
+      quotes: '++id, customerId, createdAt, status',
+      returns: '++id, saleId, shiftId, createdAt',
+      categories: '++id, name',
+      warehouses: '++id, name, active',
+      warehouseStocks: '++id, productId, warehouseId, [productId+warehouseId]',
+      supplierPayments: '++id, supplierId, createdAt',
+      capitalMoves: '++id, partnerId, createdAt',
+      roles: '++id, name',
+      backups: '++id, createdAt',
+      heldCarts: '++id, createdAt',
+      combos: '++id, name, endsAt',
+      warranties: '++id, saleId, status, createdAt',
+      deliveryPickups: '++id, saleId, createdAt',
+      payrollEmployees: '++id, userId',
+      payrollPayments: '++id, kind, userId, employeeId, partnerId, createdAt',
+      leaveRequests: '++id, userId, status, createdAt',
+      campaigns: '++id, couponCode, endsAt, updatedAt',
+    })
   }
 }
 

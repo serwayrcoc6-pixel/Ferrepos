@@ -170,7 +170,7 @@ export async function payPartner(input: { partnerId: number; amount: number; rei
   const amount = roundMoney(input.amount)
   if (!(amount > 0)) throw new Error('El monto debe ser mayor a cero.')
   if (!DATE.test(input.from) || !DATE.test(input.to) || input.from > input.to) throw new Error('Revisa el periodo de utilidades.')
-  return db.transaction('rw', [db.settings, db.partners, db.capitalMoves, db.payrollPayments, db.products, db.syncQueue], async () => {
+  return db.transaction('rw', [db.settings, db.partners, db.capitalMoves, db.payrollPayments, db.products, db.syncQueue, db.meta], async () => {
     const settings = await enabled()
     const config = payrollSettings(settings)
     if (!settings.modules.partners || !config.partnersEnabled) throw new Error('La nómina de socios está desactivada.')

@@ -24,7 +24,7 @@ import { db, getOpenShift, getSettings } from '../db/database'
 import { COMMAND_EVENT, COMMANDS, describeStep, macroSettings, shortcutFor, takeQueuedCommand } from '../lib/macros'
 import { isCoarsePointer, useHidScanner } from '../lib/hidScanner'
 import { lineBaseQty, packAvailable } from '../db/catalog'
-import { checkout, comboLineId, comboStatus, holdCart, removeHeldCart, savePosStyle, saveTicketWidth, searchPosProducts } from '../db/operations'
+import { checkout, comboLineId, comboStatus, holdCart, lastClosedShift, openShift, removeHeldCart, savePosStyle, saveTicketWidth, searchPosProducts } from '../db/operations'
 import { formatDateTime } from '../lib/dates'
 import { resolveLinePrice } from '../lib/pricing'
 import { comboRegularPrice, promoLabel, promoPrice } from '../lib/promotions'
@@ -128,6 +128,7 @@ export function PosPage() {
   const [discountOpen, setDiscountOpen] = useState(false)
   const [commandNotice, setCommandNotice] = useState<{ ok: boolean; text: string } | null>(null)
   const [macroFinish, setMacroFinish] = useState<{ kind: 'checkout' | 'hold'; exact: boolean } | null>(null)
+  const [openingCash, setOpeningCash] = useState(false)
   const holding = useRef(false)
   const [params, setParams] = useSearchParams()
   const quoteParam = Number(params.get('cotizacion')) || 0
@@ -597,18 +598,43 @@ export function PosPage() {
       })
       resetSale()
       setCartOpen(false)
-      const mode = printMode(settings, 'sale')
-      if (mode === 'off') {
-        if (opensDrawer(sale, settings as AppSettings)) setDrawerNotice(await pulseCashDrawer(settings as AppSettings))
-      } else if (mode === 'ask') setTicketAsk(sale)
-      else {
-        setTicketAuto(true)
+      if (!settings) return
+      try {
+        const mode = printMode(settings, 'sale')
+        if (mode === 'off') {
+          if (opensDrawer(sale, settings as AppSettings)) setDrawerNotice(await pulseCashDrawer(settings as AppSettings))
+        } else if (mode === 'ask') setTicketAsk(sale)
+        else {
+          setTicketAuto(true)
+          setTicket(sale)
+        }
+      } catch (printErr) {
+        setDrawerNotice(printErr instanceof Error ? printErr.message : 'La venta se guardó. No se pudo imprimir el ticket.')
         setTicket(sale)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo registrar la venta.')
+      const message = err instanceof Error ? err.message : err && typeof err === 'object' && 'message' in err ? String((err as { message: unknown }).message) : 'No se pudo registrar la venta.'
+      setError(/object store was not found/i.test(message) ? 'No se pudo guardar la venta en este dispositivo. Recarga FerrePOS e inténtalo de nuevo.' : message)
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function quickOpenCash() {
+    if (openingCash || shift) return
+    if (!session.can('cashCreate')) {
+      warn('Tu usuario no tiene permiso para abrir la caja.')
+      return
+    }
+    setOpeningCash(true)
+    setError('')
+    try {
+      const expected = (await lastClosedShift())?.leftForNext ?? 0
+      await openShift(expected, session.user?.name ?? 'Cajero')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo abrir la caja.')
+    } finally {
+      setOpeningCash(false)
     }
   }
 
@@ -1445,9 +1471,18 @@ export function PosPage() {
         {error && error !== creditBlock ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
 
         {!shift ? (
-          <p className="text-sm text-orange-300">
-            La caja está cerrada. <Link to="/turnos" className="underline">Abre un turno</Link> para cobrar.
-          </p>
+          <div className="space-y-2">
+            <p className="text-sm text-orange-300">
+              La caja está cerrada. Ábrela para cobrar.
+            </p>
+            {session.can('cashCreate') ? (
+              <button type="button" disabled={openingCash} onClick={() => void quickOpenCash()} className="w-full rounded-2xl bg-white/10 px-3 py-2 text-sm font-medium disabled:opacity-50">
+                {openingCash ? 'Abriendo caja…' : 'Abrir caja rápida'}
+              </button>
+            ) : (
+              <Link to="/turnos" className="inline-block text-sm underline">Ir a Caja</Link>
+            )}
+          </div>
         ) : null}
       </div>
         <button

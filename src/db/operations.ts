@@ -276,7 +276,7 @@ export async function checkout(input: CheckoutInput): Promise<Sale> {
 
   return db.transaction(
     'rw',
-    [db.products, db.sales, db.credits, db.shifts, db.customers, db.settings, db.syncQueue, db.warehouses, db.warehouseStocks, db.combos, db.quotes, db.returns, db.campaigns],
+    [db.products, db.sales, db.credits, db.shifts, db.customers, db.settings, db.syncQueue, db.warehouses, db.warehouseStocks, db.combos, db.quotes, db.returns, db.campaigns, db.meta, db.users, db.stockMoves, db.cashMovements],
     async () => {
       const shift = await db.shifts.where('status').equals('open').first()
       if (!shift?.id) throw new Error('Abre la caja antes de cobrar.')
@@ -307,6 +307,14 @@ export async function checkout(input: CheckoutInput): Promise<Sale> {
             cost += component.purchasePrice * part.qty
             regular += component.salePrice * part.qty
             await applyWarehouseDelta(component.id, warehouseName, -needed)
+            await db.stockMoves.add({
+              productId: component.id,
+              productName: component.name,
+              type: 'out',
+              qty: needed,
+              reason: `Venta combo ${combo.name}`,
+              createdAt: Date.now(),
+            })
             await enqueueSync('products', component.id, 'upsert')
           }
           lines.push({
@@ -370,6 +378,14 @@ export async function checkout(input: CheckoutInput): Promise<Sale> {
           warrantyDays: product.warrantyDays,
         })
         await applyWarehouseDelta(product.id!, warehouseName, -baseQty)
+        await db.stockMoves.add({
+          productId: product.id!,
+          productName: product.name,
+          type: 'out',
+          qty: baseQty,
+          reason: 'Venta POS',
+          createdAt: Date.now(),
+        })
         await enqueueSync('products', product.id!, 'upsert')
       }
 
@@ -780,7 +796,7 @@ export async function registerReturn(input: {
   const creditKind = refundMethod === 'credit' ? input.creditKind : undefined
   if (refundMethod === 'credit' && creditKind !== 'points' && creditKind !== 'credit') throw new Error('Elige si el saldo a favor se entrega en puntos o en crédito.')
   if (creditKind === 'points' && !pointsRefundAvailable(settings)) throw new Error('El programa de puntos no está disponible para reembolsos.')
-  return db.transaction('rw', [db.sales, db.products, db.returns, db.credits, db.customers, db.syncQueue, db.warehouses, db.warehouseStocks, db.settings, db.shifts, db.cashMovements, db.creditPayments, db.stockMoves], async () => {
+  return db.transaction('rw', [db.sales, db.products, db.returns, db.credits, db.customers, db.syncQueue, db.warehouses, db.warehouseStocks, db.settings, db.shifts, db.cashMovements, db.creditPayments, db.stockMoves, db.meta], async () => {
     const shift = await db.shifts.where('status').equals('open').first()
     if (!shift?.id) throw new Error(refundMethod === 'cash' ? 'Abre la caja para reembolsar en efectivo.' : 'Abre la caja para registrar una devolución.')
     const sale = await db.sales.get(input.saleId)
@@ -972,7 +988,7 @@ export async function registerPurchase(input: {
 
   if (input.paymentMethod && !PURCHASE_PAY_LABELS[input.paymentMethod]) throw new Error('Elige un método de pago válido.')
 
-  return db.transaction('rw', [db.products, db.suppliers, db.purchases, db.stockMoves, db.syncQueue, db.warehouses, db.warehouseStocks, db.settings, db.shifts, db.cashMovements], async () => {
+  return db.transaction('rw', [db.products, db.suppliers, db.purchases, db.stockMoves, db.syncQueue, db.warehouses, db.warehouseStocks, db.settings, db.shifts, db.cashMovements, db.meta], async () => {
     const settings = await getSettings()
     if (input.cod && !settings.modules.cod) throw new Error('El módulo de Pago Contra Entrega está desactivado.')
     const supplier = await db.suppliers.get(input.supplierId)
@@ -1104,7 +1120,7 @@ export async function paySupplier(
   const paymentMethod = details.paymentMethod ?? 'transfer'
   const createdAt = details.createdAt ?? Date.now()
   const paidBy = details.paidBy?.trim() || actor.name
-  return db.transaction('rw', [db.suppliers, db.purchases, db.syncQueue, db.supplierPayments, db.shifts, db.cashMovements], async () => {
+  return db.transaction('rw', [db.suppliers, db.purchases, db.syncQueue, db.supplierPayments, db.shifts, db.cashMovements, db.meta], async () => {
     const supplier = await db.suppliers.get(supplierId)
     if (!supplier?.id) throw new Error('El proveedor no existe.')
     if (amount > supplier.balance) throw new Error('El abono supera el saldo pendiente.')

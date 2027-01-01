@@ -129,7 +129,7 @@ export async function deleteExpense(id: number): Promise<void> {
 
 export async function deletePurchase(id: number): Promise<void> {
   assertPermission('purchaseDelete')
-  await db.transaction('rw', [db.purchases, db.products, db.suppliers, db.stockMoves, db.syncQueue, db.warehouses, db.warehouseStocks, db.settings, db.shifts, db.cashMovements], async () => {
+  await db.transaction('rw', [db.purchases, db.products, db.suppliers, db.stockMoves, db.syncQueue, db.warehouses, db.warehouseStocks, db.settings, db.shifts, db.cashMovements, db.meta], async () => {
     const purchase = await db.purchases.get(id)
     if (!purchase) throw new Error('La compra ya no existe.')
     if (purchase.shiftId && (await db.shifts.get(purchase.shiftId))?.status === 'closed') throw new Error('Esta compra se pagó con efectivo de un turno cerrado.')

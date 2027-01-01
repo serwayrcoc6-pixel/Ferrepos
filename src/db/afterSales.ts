@@ -44,7 +44,7 @@ export async function createWarranty(input: { saleId: number; productId: number;
 
 export async function updateWarranty(id: number, status: WarrantyStatus, resolution?: string): Promise<void> {
   assertPermission('salesWarranties')
-  await db.transaction('rw', [db.warranties, db.sales, db.products, db.warehouses, db.warehouseStocks, db.stockMoves, db.syncQueue, db.settings], async () => {
+  await db.transaction('rw', [db.warranties, db.sales, db.products, db.warehouses, db.warehouseStocks, db.stockMoves, db.syncQueue, db.settings, db.meta], async () => {
     const warranty = await db.warranties.get(id)
     if (!warranty) throw new Error('La garantía ya no existe.')
     if (warranty.status === 'replaced' || warranty.status === 'rejected') throw new Error('Esta garantía ya está cerrada.')

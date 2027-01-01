@@ -15,7 +15,7 @@ export async function saveWeightUnit(unit: WeightUnit): Promise<number> {
   assertAnyPermission('settings', 'units')
   assertPermission('adminEdit')
   if (unit !== 'kg' && unit !== 'lb') throw new Error('Elige libras o kilogramos.')
-  const converted = await db.transaction('rw', [db.settings, db.products, db.syncQueue], async () => {
+  const converted = await db.transaction('rw', [db.settings, db.products, db.syncQueue, db.meta], async () => {
     const settings = await getSettings()
     const products = await db.products.filter((product) => (product.weight ?? 0) > 0 && (product.weightUnit ?? 'kg') !== unit).toArray()
     const now = Date.now()
@@ -37,7 +37,7 @@ export async function saveUnit(input: Omit<UnitDefinition, 'id'> & { id?: string
   if (!name) throw new Error('Escribe el nombre de la unidad.')
   if (fold(name) === WEIGHT_REFERENCE) throw new Error('Usa otro nombre, por ejemplo Kilogramo.')
   if (!(input.factor > 0) || !Number.isFinite(input.factor)) throw new Error('El factor de equivalencia debe ser mayor a cero.')
-  await db.transaction('rw', [db.settings, db.products, db.syncQueue], async () => {
+  await db.transaction('rw', [db.settings, db.products, db.syncQueue, db.meta], async () => {
     const settings = await getSettings()
     const units = measureUnits(settings)
     const current = units.find((unit) => unit.id === input.id)

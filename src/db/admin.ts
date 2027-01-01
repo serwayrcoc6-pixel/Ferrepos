@@ -935,7 +935,7 @@ export async function payCustomerCredit(customerId: number, amount: number, note
   const actor = assertAnyPermission('creditPayments', 'salesPay', 'reportPay', 'adminPay', 'pos')
   if (amount <= 0) throw new Error('El abono debe ser mayor a cero.')
   if (!CREDIT_PAY_METHODS.includes(method)) throw new Error('Elige el método de pago del abono.')
-  return db.transaction('rw', [db.customers, db.credits, db.creditPayments, db.shifts, db.syncQueue], async () => {
+  return db.transaction('rw', [db.customers, db.credits, db.creditPayments, db.shifts, db.syncQueue, db.meta], async () => {
     const customer = await db.customers.get(customerId)
     if (!customer?.id) throw new Error('El cliente no existe.')
     const credit = await db.credits.where('customerName').equals(customer.name).first()
