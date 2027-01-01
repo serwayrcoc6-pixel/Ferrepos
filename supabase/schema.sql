@@ -1386,6 +1386,30 @@ begin
 end;
 $$;
 
+-- PostgreSQL no define el operador # para bytea. El XOR de PBKDF2 se hace byte a byte.
+create or replace function public.ferrepos_xor_bytea(left_bytes bytea, right_bytes bytea)
+returns bytea
+language plpgsql
+immutable
+strict
+as $$
+declare
+  size integer;
+  i integer;
+  result bytea;
+begin
+  size := octet_length(left_bytes);
+  if size <> octet_length(right_bytes) then
+    raise exception 'xor length mismatch';
+  end if;
+  result := left_bytes;
+  for i in 0..size - 1 loop
+    result := set_byte(result, i, get_byte(left_bytes, i) # get_byte(right_bytes, i));
+  end loop;
+  return result;
+end;
+$$;
+
 create or replace function public.ferrepos_pbkdf2_sha256(secret text, salt text, iterations integer)
 returns text
 language plpgsql
@@ -1403,7 +1427,7 @@ begin
   result := digest;
   for i in 2..iterations loop
     digest := public.ferrepos_hmac_sha256(digest, convert_to(secret, 'UTF8'));
-    result := result # digest;
+    result := public.ferrepos_xor_bytea(result, digest);
   end loop;
   return encode(result, 'hex');
 end;
@@ -1610,13 +1634,7 @@ declare
   t text;
   found boolean;
   allowed text[] := array[
-    'products', 'sales', 'credits', 'credit_payments', 'customers', 'quotes', 'returns',
-    'users', 'roles', 'partners', 'capital_moves',
-    'payroll_employees', 'payroll_payments', 'leave_requests',
-    'delivery_zones', 'vehicles', 'delivery_pickups',
-    'suppliers', 'purchases', 'supplier_payments', 'shifts', 'cash_movements',
-    'categories', 'warehouses', 'warehouse_stocks', 'stock_moves',
-    'combos', 'warranties', 'campaigns', 'settings'
+    'sales', 'purchases', 'cash_movements', 'quotes', 'products', 'warehouse_stocks', 'settings'
   ];
 begin
   if auth.uid() is not null then
@@ -1648,10 +1666,12 @@ $$;
 
 revoke all on function public.ferrepos_hmac_sha256(bytea, bytea) from public;
 revoke all on function public.ferrepos_digest_sha256(bytea) from public;
+revoke all on function public.ferrepos_xor_bytea(bytea, bytea) from public;
 revoke all on function public.ferrepos_pbkdf2_sha256(text, text, integer) from public;
 revoke all on function public.ferrepos_verify_secret(text, text, text) from public;
 grant execute on function public.ferrepos_hmac_sha256(bytea, bytea) to anon, authenticated;
 grant execute on function public.ferrepos_digest_sha256(bytea) to anon, authenticated;
+grant execute on function public.ferrepos_xor_bytea(bytea, bytea) to anon, authenticated;
 grant execute on function public.ferrepos_pbkdf2_sha256(text, text, integer) to anon, authenticated;
 grant execute on function public.ferrepos_verify_secret(text, text, text) to anon, authenticated;
 revoke all on function public.login_employee_profile(text, text, text) from public;

@@ -1,11 +1,10 @@
 {
-  "version": "0.1.42",
-  "appVersion": "0042",
+  "version": "0.1.43",
+  "appVersion": "0043",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "El login de empleado en Supabase ya encuentra hmac y digest de pgcrypto, aunque esas funciones estén en el esquema extensions.",
-    "La barra superior muestra un solo aviso de sincronización: verde si no hay pendientes y amarillo si hay cambios locales o en la nube.",
-    "El logotipo del negocio se sincroniza por negocio_id y se usa igual en el encabezado de la PWA y del .exe.",
-    "La PWA guarda la navegación en caché para reabrir sin internet. En ventana privada el navegador puede impedir esa caché."
+    "El login de empleado ya calcula el hash PBKDF2 sin el operador bytea # bytea, con XOR byte a byte compatible con Supabase.",
+    "El aviso amarillo de la nube solo aparece cuando hay ventas, compras, gastos, cotizaciones, inventario o configuración guardada pendientes de subir o bajar.",
+    "El indicador amarillo queda compacto, con el texto Pendiente, del mismo tamaño que el aviso verde En línea."
   ]
 }

@@ -1021,4 +1021,6 @@ export async function pushStoreSettings(): Promise<void> {
     },
   }, { onConflict: ['id'] })
   if (written.error) throw written.error
+  const { clearSettingsPendingSync } = await import('./cloudNotice')
+  await clearSettingsPendingSync()
 }

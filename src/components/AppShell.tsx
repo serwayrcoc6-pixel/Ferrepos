@@ -40,7 +40,7 @@ import { useSession } from '../context/SessionContext'
 import { db, getOpenShift, getSettings } from '../db/database'
 import { syncNow } from '../db/sync'
 import { startRealtimeSync } from '../db/realtime'
-import { clearCloudChanges, cloudChangesPending, subscribeCloudChanges } from '../db/cloudNotice'
+import { clearCloudChanges, cloudChangesPending, countPendingNoticeUploads, subscribeCloudChanges } from '../db/cloudNotice'
 import { startAutoBackup } from '../db/autoBackup'
 import { useOnline } from '../hooks/useOnline'
 import { commandForKey, dispatchCommand, keyCombo, macroSettings, queueCommand, shortcutFor } from '../lib/macros'
@@ -124,7 +124,7 @@ export function AppShell() {
   const location = useLocation()
   const posMode = location.pathname === '/caja'
   const session = useSession()
-  const pending = useLiveQuery(() => db.syncQueue.count(), [], 0)
+  const pending = useLiveQuery(() => countPendingNoticeUploads(), [], 0)
   const syncError = useLiveQuery(async () => (await db.syncQueue.filter((item) => Boolean(item.lastError)).first())?.lastError ?? '', [], '')
   const settings = useLiveQuery(() => getSettings())
   const shift = useLiveQuery(() => getOpenShift())
@@ -267,13 +267,11 @@ export function AppShell() {
   const needsSync = pendingCount > 0 || cloudChanges
   const statusLabel = !online
     ? 'Sin internet'
-    : cloudChanges
-      ? 'Cambios en nube · Tocar para sincronizar'
-      : isSupabaseConfigured()
-        ? pendingCount
-          ? `${pendingCount} por sincronizar`
-          : 'En línea'
-        : 'Modo local'
+    : isSupabaseConfigured()
+      ? needsSync
+        ? 'Pendiente'
+        : 'En línea'
+      : 'Modo local'
 
   const nav = (
     <nav className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
@@ -409,13 +407,13 @@ export function AppShell() {
                 !online
                   ? 'bg-white/5 text-slate-300'
                   : needsSync
-                    ? 'bg-amber-300 font-semibold text-slate-950 shadow-[0_0_0_2px_rgba(252,211,77,0.55)]'
+                    ? 'bg-amber-300 font-semibold text-slate-950 ring-1 ring-amber-400/50'
                     : 'bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-400/40'
               }`}
             >
               <span className={`h-2.5 w-2.5 rounded-full ${!online ? 'bg-orange-300' : needsSync ? 'bg-amber-500' : 'bg-emerald-400'}`} aria-hidden="true" />
               {online ? <Wifi className={`h-4 w-4 ${needsSync ? 'text-slate-950' : 'text-emerald-300'}`} /> : <WifiOff className="h-4 w-4 text-orange-300" />}
-              <span className="inline max-w-[11rem] truncate sm:max-w-none">{syncing ? 'Sincronizando...' : statusLabel}</span>
+              <span className="inline">{syncing ? 'Sincronizando...' : statusLabel}</span>
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
             </button>
             <button

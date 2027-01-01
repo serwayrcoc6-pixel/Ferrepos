@@ -399,6 +399,36 @@ async function pushQueueItem(itemId: number): Promise<void> {
     await db.suppliers.update(supplier.id!, { syncStatus: 'synced' })
   }
 
+  if (item.entity === 'purchases') {
+    const purchase = await db.purchases.get(item.localId)
+    if (!purchase) {
+      await db.syncQueue.delete(itemId)
+      return
+    }
+    const { error } = await writeCloudRow('purchases', {
+      local_id: purchase.id,
+      supplier_id: purchase.supplierId,
+      supplier_name: purchase.supplierName,
+      created_at: new Date(purchase.createdAt).toISOString(),
+      items: purchase.items,
+      subtotal: purchase.subtotal ?? 0,
+      freight: purchase.freight ?? 0,
+      total: purchase.total,
+      payment_status: purchase.paymentStatus,
+      payment_method: purchase.paymentMethod ?? null,
+      payments: purchase.payments ?? null,
+      initial_payment: purchase.initialPayment ?? 0,
+      balance: purchase.balance,
+      warehouse_name: purchase.warehouseName ?? null,
+      requester_type: purchase.requesterType ?? null,
+      requester_name: purchase.requesterName ?? null,
+      created_by: purchase.createdBy ?? null,
+      shift_id: purchase.shiftId ?? null,
+    })
+    if (error) throw error
+    await db.purchases.update(purchase.id!, { syncStatus: 'synced' })
+  }
+
   await db.syncQueue.delete(itemId)
 }
 
@@ -479,6 +509,9 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
     const { pullCloudData } = await import('./cloudPull')
     const pulled = await pullCloudData()
     await db.meta.put({ key: LAST_SYNC_KEY, value: String(Date.now()) })
+    const { countPendingNoticeUploads, clearCloudChanges, markCloudChanges } = await import('./cloudNotice')
+    if ((await countPendingNoticeUploads()) === 0) clearCloudChanges()
+    else markCloudChanges()
     return {
       ok: true,
       skipped: false,
@@ -737,6 +770,7 @@ async function pushLocalSnapshot(): Promise<void> {
       created_at: new Date(movement.createdAt).toISOString(),
     })
     if (error) throw error
+    await db.cashMovements.update(movement.id, { syncStatus: 'synced' })
   }
   const purchases = await db.purchases.toArray()
   for (const purchase of purchases) {
@@ -762,6 +796,7 @@ async function pushLocalSnapshot(): Promise<void> {
       shift_id: purchase.shiftId ?? null,
     })
     if (error) throw error
+    await db.purchases.update(purchase.id, { syncStatus: 'synced' })
   }
   const stockMoves = await db.stockMoves.toArray()
   for (const move of stockMoves) {

@@ -2,7 +2,7 @@ import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import { getNegocioId } from '../lib/negocio'
 import { readEmployeeTicket } from '../lib/employeeCloud'
 import { db } from './database'
-import { markCloudChanges } from './cloudNotice'
+import { clearCloudChanges, countPendingNoticeUploads, markCloudChanges, NOTICE_TABLES } from './cloudNotice'
 import { pullCloudData } from './cloudPull'
 import { syncPending } from './sync'
 
@@ -24,11 +24,31 @@ function cloudReachable(): boolean {
   return navigator.onLine || Boolean(window.ferreposDesktop)
 }
 
-function schedulePull() {
+async function settleCloudNotice(): Promise<void> {
+  const uploads = await countPendingNoticeUploads()
+  if (uploads > 0) {
+    markCloudChanges()
+    return
+  }
+  const remote = await detectRemoteChanges().catch(() => false)
+  if (remote) {
+    markCloudChanges()
+    return
+  }
+  clearCloudChanges()
+}
+
+function schedulePull(table?: string) {
   window.clearTimeout(pullTimer)
   pullTimer = window.setTimeout(() => {
-    markCloudChanges()
-    void pullCloudData().catch(() => undefined)
+    void (async () => {
+      if (table && NOTICE_TABLES.has(table)) {
+        const remote = await detectRemoteChanges().catch(() => false)
+        if (remote) markCloudChanges()
+      }
+      await pullCloudData().catch(() => undefined)
+      await settleCloudNotice()
+    })()
   }, 250)
 }
 
@@ -37,6 +57,19 @@ async function detectRemoteChanges(): Promise<boolean> {
   if (!supabase) return false
   const last = await db.meta.get('last-pull-at')
   const since = typeof last?.value === 'string' && last.value ? last.value : new Date(0).toISOString()
+  const negocioId = await getNegocioId()
+  if (negocioId) {
+    let readable = true
+    for (const table of NOTICE_TABLES) {
+      const page = await supabase.from(table).select('updated_at').eq('negocio_id', negocioId).gt('updated_at', since).limit(1)
+      if (page.error) {
+        readable = false
+        break
+      }
+      if ((page.data?.length ?? 0) > 0) return true
+    }
+    if (readable) return false
+  }
   const ticket = readEmployeeTicket()
   const rpc = await supabase.rpc('check_negocio_updates', {
     p_since: since,
@@ -44,14 +77,7 @@ async function detectRemoteChanges(): Promise<boolean> {
     p_password: ticket?.password ?? null,
     p_pin: ticket?.pin ?? null,
   })
-  if (!rpc.error && typeof rpc.data === 'boolean') return rpc.data
-  const negocioId = await getNegocioId()
-  if (!negocioId) return false
-  for (const table of REALTIME_TABLES) {
-    const page = await supabase.from(table).select('updated_at').eq('negocio_id', negocioId).gt('updated_at', since).limit(1)
-    if (!page.error && (page.data?.length ?? 0) > 0) return true
-  }
-  return false
+  return !rpc.error && rpc.data === true
 }
 
 async function refreshFromCloud() {
@@ -65,6 +91,7 @@ async function refreshFromCloud() {
       markCloudChanges()
       await pullCloudData().catch(() => undefined)
     }
+    await settleCloudNotice()
   } catch {
     // El aviso visual se mantiene si la comprobación periódica no puede leer la nube.
   }
@@ -86,7 +113,7 @@ export function startRealtimeSync(): () => void {
     let channel = supabase.channel(`negocio-${negocioId}`)
     for (const table of REALTIME_TABLES) {
       channel = channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `negocio_id=eq.${negocioId}` }, () => {
-        schedulePull()
+        schedulePull(table)
       })
     }
     channel.subscribe()

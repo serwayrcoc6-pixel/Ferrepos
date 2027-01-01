@@ -1192,6 +1192,10 @@ export async function savePosStyle(style: PosStyle): Promise<void> {
   if (!can(actor, 'settings')) assertPermission('pos')
   const current = await getSettings()
   await db.settings.put({ ...current, posStyle: style })
+  const { markSettingsPendingSync } = await import('./cloudNotice')
+  await markSettingsPendingSync()
+  const { pushStoreSettings } = await import('./cloudPull')
+  void pushStoreSettings()
 }
 
 export async function saveModuleFlag(key: keyof ModuleFlags, value: boolean): Promise<void> {
@@ -1200,6 +1204,10 @@ export async function saveModuleFlag(key: keyof ModuleFlags, value: boolean): Pr
   const current = await getSettings()
   const modules = { ...current.modules, [key]: value }
   await db.settings.put({ ...current, modules, dualCurrency: modules.dualCurrency })
+  const { markSettingsPendingSync } = await import('./cloudNotice')
+  await markSettingsPendingSync()
+  const { pushStoreSettings } = await import('./cloudPull')
+  void pushStoreSettings()
 }
 
 export function comboLineId(comboId: number): number {
@@ -1271,6 +1279,8 @@ export async function saveStoreSettings(settings: AppSettings): Promise<void> {
   if (settings.storePhone.trim() && !/^[\d\s()+.-]{5,25}$/.test(settings.storePhone.trim())) throw new Error('Revisa el teléfono del negocio.')
   const current = await getSettings()
   await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), ticketLogo: await toStoredImage(settings.ticketLogo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, macros: current.macros })
+  const { markSettingsPendingSync } = await import('./cloudNotice')
+  await markSettingsPendingSync()
   const { pushStoreSettings } = await import('./cloudPull')
   void pushStoreSettings()
 }
@@ -1290,6 +1300,10 @@ export async function saveFolioSettings(input: { label: string; prefix: string; 
   const folio = withFolioStart({ ...folioSettings(current), label, prefix }, await lastSaleId(), input.start)
   await db.settings.put({ ...current, folio })
   rememberFolio({ folio })
+  const { markSettingsPendingSync } = await import('./cloudNotice')
+  await markSettingsPendingSync()
+  const { pushStoreSettings } = await import('./cloudPull')
+  void pushStoreSettings()
 }
 
 export async function saveMacroSettings(macros: MacroSettings): Promise<void> {
@@ -1297,6 +1311,10 @@ export async function saveMacroSettings(macros: MacroSettings): Promise<void> {
   assertPermission('adminEdit')
   const current = await getSettings()
   await db.settings.put({ ...current, macros })
+  const { markSettingsPendingSync } = await import('./cloudNotice')
+  await markSettingsPendingSync()
+  const { pushStoreSettings } = await import('./cloudPull')
+  void pushStoreSettings()
 }
 
 function fold(value: string): string {
