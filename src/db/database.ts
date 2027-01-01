@@ -366,6 +366,7 @@ export async function enqueueSync(
       ...(negocioId ? { negocioId } : {}),
     }).catch(() => undefined)
   }
+  void import('./sync').then(({ flushCloudSoon }) => flushCloudSoon()).catch(() => undefined)
 }
 
 export async function getSettings(): Promise<AppSettings> {

@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/database'
-import { syncPending } from '../db/sync'
+import { syncNow } from '../db/sync'
 import { activateDeviceAccess, completePasswordChange, createInitialAdmin, loginWithPasswordAndPin, loginWithPin, loginWithQuickPin, loginWithUserId, prepareCloudAccess, unlockWithPin } from '../db/admin'
 import { endSession, restoreSession, setActor, startSession } from '../lib/access'
 import { can, effectivePermissions, isAdmin, PERMISSIONS_VERSION, RESET_PERMISSION } from '../lib/auth'
@@ -106,6 +106,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setLocked(false)
     await startSession(next)
     setUserId(next.id)
+    void syncNow().catch(() => undefined)
   }
 
   const value = useMemo<SessionValue>(
@@ -134,7 +135,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       createAdmin: async (input) => {
         await enter(await createInitialAdmin(input))
-        void syncPending().catch(() => undefined)
       },
       loginCloud: async (email) => {
         const prepared = await prepareCloudAccess(email)
@@ -143,14 +143,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loginPasswordPin: async (input) => loginWithPasswordAndPin(input),
       completePasswordChange: async (userId, password, confirm) => {
         await enter(await completePasswordChange(userId, password, confirm))
-        void syncPending().catch(() => undefined)
       },
       enterUser: async (next) => {
         await enter(next)
       },
       activateDevice: async (input) => {
         await enter(await activateDeviceAccess(input))
-        void syncPending().catch(() => undefined)
       },
       logout: () => {
         sessionStorage.removeItem(ROLE_KEY)

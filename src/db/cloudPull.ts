@@ -1,6 +1,6 @@
 import { getSupabase } from '../lib/supabase'
 import { adminPermissions, PERMISSIONS_VERSION } from '../lib/auth'
-import type { AppSettings, AppUser, CreditAccount, CreditPayment, Customer, Partner, Product, Quote, Sale, SaleReturn, Supplier } from '../types'
+import type { AppSettings, AppUser, CashMovement, CashShift, Category, CreditAccount, CreditPayment, Customer, Partner, Product, Purchase, Quote, Sale, SaleReturn, StockMove, Supplier, Warehouse, WarehouseStock } from '../types'
 import { ensureCatalog } from './catalog'
 import { db, DEFAULT_SETTINGS, getSettings } from './database'
 import { ensureLocalNegocio, getNegocioId, resolveRemoteNegocio, setNegocioId } from '../lib/negocio'
@@ -46,18 +46,51 @@ async function fetchTable(table: string): Promise<Row[]> {
     negocioId = await resolveRemoteNegocio()
     if (negocioId) await setNegocioId(negocioId)
   }
-  if (negocioId) {
-    const filtered = await supabase.from(table).select('*').eq('negocio_id', negocioId)
-    if (!filtered.error) {
-      return ((filtered.data ?? []) as Row[]).filter((row) => !row.negocio_id || text(row.negocio_id) === negocioId)
-    }
-    if (filtered.error.code !== 'PGRST204' && filtered.error.code !== '42703') return []
+  const pageSize = 1000
+  const rows: Row[] = []
+  const readPage = async (from: number, filterNegocio: boolean) => {
+    let query = supabase.from(table).select('*').range(from, from + pageSize - 1)
+    if (filterNegocio && negocioId) query = query.eq('negocio_id', negocioId)
+    return query
   }
-  const { data, error } = await supabase.from(table).select('*')
-  if (error) return []
-  const rows = (data ?? []) as Row[]
-  if (!negocioId) return rows
-  return rows.filter((row) => !row.negocio_id || text(row.negocio_id) === negocioId)
+  let filterNegocio = Boolean(negocioId)
+  for (let from = 0; ; from += pageSize) {
+    let page = await readPage(from, filterNegocio)
+    if (page.error && filterNegocio && (page.error.code === 'PGRST204' || page.error.code === '42703')) {
+      filterNegocio = false
+      page = await readPage(from, false)
+    }
+    if (page.error) {
+      if (page.error.code === 'PGRST205' || page.error.code === '42P01' || /could not find the table/i.test(page.error.message)) return rows
+      throw page.error
+    }
+    const chunk = ((page.data ?? []) as Row[]).filter((row) => !negocioId || !row.negocio_id || text(row.negocio_id) === negocioId)
+    rows.push(...chunk)
+    if ((page.data ?? []).length < pageSize) break
+  }
+  return rows
+}
+
+async function downloadStorageBlob(path: string): Promise<Blob | undefined> {
+  const supabase = getSupabase()
+  if (!supabase || !path) return undefined
+  const { data, error } = await supabase.storage.from('product-photos').download(path)
+  if (error || !data) return undefined
+  return data
+}
+
+export async function uploadStoreLogo(logo?: Blob): Promise<string | null> {
+  const supabase = getSupabase()
+  if (!supabase || !logo) return null
+  const negocioId = await getNegocioId()
+  if (!negocioId) return null
+  const path = `${negocioId}/logo.webp`
+  const { error } = await supabase.storage.from('product-photos').upload(path, logo, {
+    upsert: true,
+    contentType: logo.type || 'image/webp',
+  })
+  if (error) throw error
+  return path
 }
 
 export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
@@ -180,10 +213,63 @@ export async function pullCloudData(): Promise<number> {
       negocioId: text(row.negocio_id) || undefined,
       remoteId: text(row.id) || existing?.remoteId,
     }
-    if (existing?.id) {
-      const nextStock = await mergedStock(existing.id, record.stock)
-      await db.products.put({ ...record, id: existing.id, photo: existing.photo, stock: nextStock, remoteStock: record.stock })
-    } else await db.products.add(record)
+    const localId = num(row.local_id, 0) || undefined
+    const byId = localId ? await db.products.get(localId) : undefined
+    const target = existing ?? byId
+    const photoPath = text(row.photo_path)
+    const photo = target?.photo ?? (photoPath ? await downloadStorageBlob(photoPath) : undefined)
+    if (target?.id) {
+      const nextStock = await mergedStock(target.id, record.stock)
+      await db.products.put({ ...record, id: target.id, photo, stock: nextStock, remoteStock: record.stock })
+    } else if (localId && localId > 0) {
+      await db.products.put({ ...record, id: localId, photo })
+    } else await db.products.add({ ...record, photo })
+    pulled += 1
+  }
+
+  const categories = await fetchTable('categories')
+  for (const row of categories) {
+    const localId = num(row.local_id, 0) || undefined
+    const name = text(row.name) || 'General'
+    const existing = (localId ? await db.categories.get(localId) : undefined) ?? await db.categories.where('name').equals(name).first()
+    const record: Category = { name, updatedAt: stamp(row.updated_at) }
+    if (existing?.id) await db.categories.put({ ...record, id: existing.id, image: existing.image })
+    else if (localId && localId > 0) await db.categories.put({ ...record, id: localId })
+    else await db.categories.add(record)
+    pulled += 1
+  }
+
+  const warehouses = await fetchTable('warehouses')
+  for (const row of warehouses) {
+    const localId = num(row.local_id, 0) || undefined
+    const name = text(row.name) || 'Principal'
+    const existing = (localId ? await db.warehouses.get(localId) : undefined) ?? await db.warehouses.where('name').equals(name).first()
+    const record: Warehouse = {
+      name,
+      address: text(row.address) || undefined,
+      active: row.active !== false,
+      updatedAt: stamp(row.updated_at),
+    }
+    if (existing?.id) await db.warehouses.put({ ...record, id: existing.id })
+    else if (localId && localId > 0) await db.warehouses.put({ ...record, id: localId })
+    else await db.warehouses.add(record)
+    pulled += 1
+  }
+
+  const warehouseStocks = await fetchTable('warehouse_stocks')
+  for (const row of warehouseStocks) {
+    const productId = num(row.product_id)
+    const warehouseId = num(row.warehouse_id)
+    if (!productId || !warehouseId) continue
+    const existing = await db.warehouseStocks.where('[productId+warehouseId]').equals([productId, warehouseId]).first()
+    const record: WarehouseStock = {
+      productId,
+      warehouseId,
+      qty: num(row.qty),
+      updatedAt: stamp(row.updated_at),
+    }
+    if (existing?.id) await db.warehouseStocks.put({ ...record, id: existing.id })
+    else await db.warehouseStocks.add(record)
     pulled += 1
   }
 
@@ -390,11 +476,119 @@ export async function pullCloudData(): Promise<number> {
     pulled += 1
   }
 
+  const shifts = await fetchTable('shifts')
+  for (const row of shifts) {
+    const localId = num(row.local_id, 0) || undefined
+    const extra = extraDataOf(row)
+    const record: CashShift = {
+      status: text(row.status) === 'closed' ? 'closed' : 'open',
+      openedAt: stamp(row.opened_at),
+      closedAt: row.closed_at ? stamp(row.closed_at) : undefined,
+      openingAmount: num(row.opening_amount),
+      cashier: text(row.cashier) || 'Caja',
+      openedBy: text(row.opened_by) || undefined,
+      closedBy: text(row.closed_by) || undefined,
+      countedCash: row.counted_cash == null ? undefined : num(row.counted_cash),
+      expectedCash: row.expected_cash == null ? undefined : num(row.expected_cash),
+      difference: row.difference == null ? undefined : num(row.difference),
+      cashSales: row.cash_sales == null ? undefined : num(row.cash_sales),
+      cardSales: row.card_sales == null ? undefined : num(row.card_sales),
+      transferSales: row.transfer_sales == null ? undefined : num(row.transfer_sales),
+      creditSales: row.credit_sales == null ? undefined : num(row.credit_sales),
+      customerPayments: row.customer_payments == null ? undefined : num(row.customer_payments),
+      cashInTotal: row.cash_in_total == null ? undefined : num(row.cash_in_total),
+      expensesTotal: row.expenses_total == null ? undefined : num(row.expenses_total),
+      returnsTotal: row.returns_total == null ? undefined : num(row.returns_total),
+      salesCount: row.sales_count == null ? undefined : num(row.sales_count),
+      closeMode: (text(row.close_mode) || undefined) as CashShift['closeMode'],
+      withdrawnAmount: row.withdrawn_amount == null ? undefined : num(row.withdrawn_amount),
+      leftForNext: row.left_for_next == null ? undefined : num(row.left_for_next),
+      note: text(row.note) || undefined,
+      handoverExpected: extra.handover_expected == null ? undefined : num(extra.handover_expected),
+      handoverShortage: extra.handover_shortage == null ? undefined : num(extra.handover_shortage),
+      handoverReason: text(extra.handover_reason) || undefined,
+      syncStatus: 'synced',
+    }
+    const existing = localId ? await db.shifts.get(localId) : undefined
+    if (existing?.syncStatus === 'pending') continue
+    await putByLocalId(db.shifts, localId, record)
+    pulled += 1
+  }
+
+  const movements = await fetchTable('cash_movements')
+  for (const row of movements) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: CashMovement = {
+      shiftId: num(row.shift_id),
+      kind: text(row.kind) === 'in' ? 'in' : 'out',
+      amount: num(row.amount),
+      concept: text(row.concept) || 'Movimiento',
+      category: (text(row.category) || undefined) as CashMovement['category'],
+      payee: text(row.payee) || undefined,
+      paymentMethod: (text(row.payment_method) || undefined) as CashMovement['paymentMethod'],
+      receipt: text(row.receipt) || undefined,
+      registeredBy: text(row.registered_by) || undefined,
+      createdAt: stamp(row.created_at),
+      syncStatus: 'synced',
+    }
+    const existing = localId ? await db.cashMovements.get(localId) : undefined
+    if (existing?.syncStatus === 'pending') continue
+    await putByLocalId(db.cashMovements, localId, record)
+    pulled += 1
+  }
+
+  const purchases = await fetchTable('purchases')
+  for (const row of purchases) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: Purchase = {
+      supplierId: num(row.supplier_id),
+      supplierName: text(row.supplier_name) || 'Proveedor',
+      createdAt: stamp(row.created_at),
+      items: Array.isArray(row.items) ? (row.items as Purchase['items']) : [],
+      subtotal: row.subtotal == null ? undefined : num(row.subtotal),
+      freight: row.freight == null ? undefined : num(row.freight),
+      requesterType: (text(row.requester_type) || undefined) as Purchase['requesterType'],
+      requesterName: text(row.requester_name) || undefined,
+      createdBy: text(row.created_by) || undefined,
+      total: num(row.total),
+      paymentStatus: text(row.payment_status) === 'credit' ? 'credit' : 'paid',
+      paymentMethod: (text(row.payment_method) || undefined) as Purchase['paymentMethod'],
+      payments: Array.isArray(row.payments) ? (row.payments as Purchase['payments']) : undefined,
+      initialPayment: row.initial_payment == null ? undefined : num(row.initial_payment),
+      warehouseName: text(row.warehouse_name) || undefined,
+      shiftId: row.shift_id == null ? undefined : num(row.shift_id),
+      balance: num(row.balance),
+      syncStatus: 'synced',
+    }
+    const existing = localId ? await db.purchases.get(localId) : undefined
+    if (existing?.syncStatus === 'pending') continue
+    await putByLocalId(db.purchases, localId, record)
+    pulled += 1
+  }
+
+  const stockMoves = await fetchTable('stock_moves')
+  for (const row of stockMoves) {
+    const localId = num(row.local_id, 0) || undefined
+    const record: StockMove = {
+      productId: num(row.product_id),
+      productName: text(row.product_name) || 'Producto',
+      type: text(row.type) === 'out' ? 'out' : 'in',
+      qty: num(row.qty),
+      reason: text(row.reason) || '',
+      createdAt: stamp(row.created_at),
+    }
+    await putByLocalId(db.stockMoves, localId, record)
+    pulled += 1
+  }
+
   const settingsRows = await fetchTable('settings')
   const negocioId = await getNegocioId()
   const remoteSettings = settingsRows.find((row) => text(row.negocio_id) === negocioId) ?? settingsRows.find((row) => text(row.id) === negocioId) ?? settingsRows.find((row) => text(row.id) === 'main') ?? settingsRows[0]
   if (remoteSettings) {
     const current = await db.settings.get('main')
+    const extra = extraDataOf(remoteSettings)
+    const logoPath = text(remoteSettings.logo_path) || text(extra.logo_path)
+    const logo = current?.logo ?? (logoPath ? await downloadStorageBlob(logoPath) : undefined)
     const next: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...current,
@@ -405,9 +599,47 @@ export async function pullCloudData(): Promise<number> {
       storeAddress: text(remoteSettings.store_address) || current?.storeAddress || '',
       storePhone: text(remoteSettings.store_phone) || current?.storePhone || '',
       taxId: text(remoteSettings.tax_id) || current?.taxId || '',
+      ticketWidth: num(remoteSettings.ticket_width, current?.ticketWidth ?? 80) === 58 ? 58 : 80,
+      ticketReference: text(remoteSettings.ticket_reference) || text(extra.ticket_reference) || current?.ticketReference || '',
       ticketFooter: text(remoteSettings.ticket_footer) || current?.ticketFooter || DEFAULT_SETTINGS.ticketFooter,
       currency: text(remoteSettings.currency) || current?.currency || DEFAULT_SETTINGS.currency,
       locale: text(remoteSettings.locale) || current?.locale || DEFAULT_SETTINGS.locale,
+      taxEnabled: remoteSettings.tax_enabled == null ? Boolean(current?.taxEnabled) : Boolean(remoteSettings.tax_enabled),
+      taxOnlyWithTaxId: remoteSettings.tax_only_with_tax_id == null ? Boolean(current?.taxOnlyWithTaxId) : Boolean(remoteSettings.tax_only_with_tax_id),
+      taxRate: remoteSettings.tax_rate == null ? (current?.taxRate ?? 0) : num(remoteSettings.tax_rate),
+      taxMode: text(remoteSettings.tax_mode) === 'included' ? 'included' : 'additional',
+      palette: (text(remoteSettings.palette) || current?.palette || DEFAULT_SETTINGS.palette) as AppSettings['palette'],
+      lightPalette: (text(remoteSettings.light_palette) || text(extra.light_palette) || current?.lightPalette) as AppSettings['lightPalette'],
+      logo,
+      loyaltySpendStep: remoteSettings.loyalty_spend_step == null ? (current?.loyaltySpendStep ?? DEFAULT_SETTINGS.loyaltySpendStep) : num(remoteSettings.loyalty_spend_step),
+      loyaltyPointsPerStep: remoteSettings.loyalty_points_per_step == null ? (current?.loyaltyPointsPerStep ?? DEFAULT_SETTINGS.loyaltyPointsPerStep) : num(remoteSettings.loyalty_points_per_step),
+      loyaltyPointValue: remoteSettings.loyalty_point_value == null ? (current?.loyaltyPointValue ?? DEFAULT_SETTINGS.loyaltyPointValue) : num(remoteSettings.loyalty_point_value),
+      loyaltyMinPurchase: remoteSettings.loyalty_min_purchase == null ? (current?.loyaltyMinPurchase ?? DEFAULT_SETTINGS.loyaltyMinPurchase) : num(remoteSettings.loyalty_min_purchase),
+      loyaltyExpireDays: remoteSettings.loyalty_expire_days == null ? (current?.loyaltyExpireDays ?? DEFAULT_SETTINGS.loyaltyExpireDays) : num(remoteSettings.loyalty_expire_days),
+      dualCurrency: remoteSettings.dual_currency == null ? Boolean(current?.dualCurrency) : Boolean(remoteSettings.dual_currency),
+      secondaryCurrency: text(remoteSettings.secondary_currency) || current?.secondaryCurrency || DEFAULT_SETTINGS.secondaryCurrency,
+      exchangeRate: remoteSettings.exchange_rate == null ? (current?.exchangeRate ?? DEFAULT_SETTINGS.exchangeRate) : num(remoteSettings.exchange_rate),
+      partnerShareMode: text(remoteSettings.partner_share_mode) === 'capital' ? 'capital' : (current?.partnerShareMode ?? 'fixed'),
+      deliveryFee: remoteSettings.delivery_fee == null ? (current?.deliveryFee ?? DEFAULT_SETTINGS.deliveryFee) : num(remoteSettings.delivery_fee),
+      cashDrawerAuto: remoteSettings.cash_drawer_auto == null ? current?.cashDrawerAuto : Boolean(remoteSettings.cash_drawer_auto),
+      modules: (remoteSettings.modules as AppSettings['modules']) || current?.modules || DEFAULT_SETTINGS.modules,
+      creditRules: (remoteSettings.credit_rules as AppSettings['creditRules']) || current?.creditRules,
+      printRules: (remoteSettings.print_rules as AppSettings['printRules']) || current?.printRules,
+      payroll: (remoteSettings.payroll as AppSettings['payroll']) || current?.payroll,
+      pdf: (remoteSettings.pdf as AppSettings['pdf']) || current?.pdf || DEFAULT_SETTINGS.pdf,
+      pdfByKind: (remoteSettings.pdf_by_kind as AppSettings['pdfByKind']) || current?.pdfByKind,
+      ticket: (remoteSettings.ticket as AppSettings['ticket']) || current?.ticket || DEFAULT_SETTINGS.ticket,
+      printer: (remoteSettings.printer as AppSettings['printer']) || current?.printer,
+      folio: (remoteSettings.folio as AppSettings['folio']) || current?.folio,
+      measureUnits: (remoteSettings.measure_units as AppSettings['measureUnits']) || current?.measureUnits,
+      sizeGroups: (remoteSettings.size_groups as AppSettings['sizeGroups']) || current?.sizeGroups,
+      deliveryZones: (remoteSettings.delivery_zones as AppSettings['deliveryZones']) || current?.deliveryZones,
+      vehicles: (remoteSettings.vehicles as AppSettings['vehicles']) || current?.vehicles,
+      email: (remoteSettings.email as AppSettings['email']) || current?.email,
+      macros: (remoteSettings.macros as AppSettings['macros']) || current?.macros,
+      posStyle: (text(extra.pos_style) || current?.posStyle || DEFAULT_SETTINGS.posStyle) as AppSettings['posStyle'],
+      quoteNote: text(extra.quote_note) || current?.quoteNote,
+      showQuoteNote: extra.show_quote_note == null ? current?.showQuoteNote : Boolean(extra.show_quote_note),
     }
     await db.settings.put(next)
     pulled += 1
@@ -425,6 +657,7 @@ export async function pushStoreSettings(): Promise<void> {
   const settings = await getSettings()
   if (!settings.negocioId && !settings.storeName && !settings.storeAddress && !settings.storePhone) return
   const negocioId = settings.negocioId || (await getNegocioId())
+  const logoPath = settings.logo ? await uploadStoreLogo(settings.logo) : null
   const written = await writeCloudRow('settings', {
     id: negocioId || 'main',
     negocio_id: negocioId ?? null,
@@ -436,17 +669,51 @@ export async function pushStoreSettings(): Promise<void> {
     store_phone: settings.storePhone || null,
     tax_id: settings.taxId || null,
     ticket_width: settings.ticketWidth,
+    ticket_reference: settings.ticketReference || null,
     ticket_footer: settings.ticketFooter || null,
     currency: settings.currency,
     locale: settings.locale,
     tax_enabled: settings.taxEnabled,
+    tax_only_with_tax_id: settings.taxOnlyWithTaxId,
     tax_rate: settings.taxRate,
     tax_mode: settings.taxMode,
     palette: settings.palette,
+    light_palette: settings.lightPalette ?? null,
+    logo_path: logoPath,
+    loyalty_spend_step: settings.loyaltySpendStep,
+    loyalty_points_per_step: settings.loyaltyPointsPerStep,
+    loyalty_point_value: settings.loyaltyPointValue,
+    loyalty_min_purchase: settings.loyaltyMinPurchase,
+    loyalty_expire_days: settings.loyaltyExpireDays,
+    dual_currency: settings.dualCurrency,
+    secondary_currency: settings.secondaryCurrency,
+    exchange_rate: settings.exchangeRate,
+    partner_share_mode: settings.partnerShareMode,
+    delivery_fee: settings.deliveryFee,
+    cash_drawer_auto: Boolean(settings.cashDrawerAuto),
+    modules: settings.modules,
+    credit_rules: settings.creditRules ?? {},
+    print_rules: settings.printRules ?? {},
+    payroll: settings.payroll ?? {},
+    pdf: settings.pdf,
+    pdf_by_kind: settings.pdfByKind ?? {},
+    ticket: settings.ticket,
+    printer: settings.printer ?? {},
+    folio: settings.folio ?? {},
+    measure_units: settings.measureUnits ?? [],
+    size_groups: settings.sizeGroups ?? [],
+    delivery_zones: settings.deliveryZones ?? [],
+    vehicles: settings.vehicles ?? [],
+    email: settings.email ?? {},
+    macros: settings.macros ?? {},
     extra_data: {
       ticket_reference: settings.ticketReference || null,
       tax_only_with_tax_id: settings.taxOnlyWithTaxId,
       light_palette: settings.lightPalette ?? null,
+      logo_path: logoPath,
+      pos_style: settings.posStyle,
+      quote_note: settings.quoteNote ?? null,
+      show_quote_note: Boolean(settings.showQuoteNote),
     },
   }, { onConflict: ['id'] })
   if (written.error) throw written.error

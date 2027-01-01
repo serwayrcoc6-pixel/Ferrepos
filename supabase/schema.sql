@@ -1044,7 +1044,7 @@ do $$
 declare
   t text;
 begin
-  foreach t in array array['products', 'sales', 'customers', 'credits', 'credit_payments', 'settings', 'users', 'returns', 'quotes']
+  foreach t in array array['products', 'sales', 'customers', 'credits', 'credit_payments', 'settings', 'users', 'returns', 'quotes', 'categories', 'warehouses', 'warehouse_stocks', 'suppliers', 'partners', 'shifts', 'cash_movements', 'purchases', 'stock_moves']
   loop
     begin
       execute format('alter publication supabase_realtime add table public.%I', t);
@@ -1328,6 +1328,20 @@ begin
 end $$;
 
 alter table public.negocios add column if not exists extra_data jsonb not null default '{}'::jsonb;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['categories', 'warehouses', 'warehouse_stocks', 'suppliers', 'partners', 'shifts', 'cash_movements', 'purchases', 'stock_moves']
+  loop
+    begin
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    exception when duplicate_object then
+      null;
+    end;
+  end loop;
+end $$;
 
 notify pgrst, 'reload schema';
 

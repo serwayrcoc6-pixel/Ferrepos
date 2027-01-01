@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from 'react'
 import { allowUnload, flushBackup } from '../db/autoBackup'
 import { backupSummary, deleteLocalBackup, downloadBackupJson, exportBackupExcel, exportBackupJson, importBackupJson, restoreLocalBackup, saveLocalBackup } from '../db/backup'
 import { db } from '../db/database'
-import { syncPending } from '../db/sync'
+import { syncNow } from '../db/sync'
 import { useOnline } from '../hooks/useOnline'
 import { formatDateTime } from '../lib/dates'
 import { formatBytes } from '../lib/image'
@@ -97,7 +97,7 @@ export function BackupPanel({ settings, onChange }: { settings: AppSettings; onC
             {!cloud ? 'Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para enviar los datos a la nube.' : lastSync ? `Última sincronización: ${when(lastSync)}` : 'Todavía no se ha sincronizado.'}
             {cloud && autoSync && lastSync && schedule.mode !== 'idle' ? ` Próxima subida desde ${when(lastSync + schedule.everyMinutes * 60_000)}.` : ''}
           </p>
-          <button type="button" disabled={busy} onClick={() => void run(async () => (await syncPending()).message)} className="mt-2 flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs">
+          <button type="button" disabled={busy} onClick={() => void run(async () => (await syncNow()).message)} className="mt-2 flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-1.5 text-xs">
             <RefreshCw className="h-3.5 w-3.5" /> Sincronizar ahora
           </button>
         </article>

@@ -472,7 +472,12 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
     } else {
       await ensureLocalNegocio()
     }
-    await pullCloudData()
+    try {
+      await pullCloudData()
+    } catch (error) {
+      const { formatSyncError } = await import('./sync')
+      throw new Error(`La cuenta entró a la nube, pero no se pudieron descargar los datos del negocio: ${formatSyncError(error)}`)
+    }
     local = (await findLocalUserByEmail(email)) ?? (await findLocalUserByLogin(login)) ?? local
     if (local?.id && remoteNegocio && local.negocioId !== remoteNegocio) {
       await db.users.update(local.id, { negocioId: remoteNegocio })

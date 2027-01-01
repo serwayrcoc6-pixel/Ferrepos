@@ -38,7 +38,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../context/SessionContext'
 import { db, getOpenShift, getSettings } from '../db/database'
-import { syncPending } from '../db/sync'
+import { syncNow } from '../db/sync'
 import { startRealtimeSync } from '../db/realtime'
 import { startAutoBackup } from '../db/autoBackup'
 import { useOnline } from '../hooks/useOnline'
@@ -248,7 +248,7 @@ export function AppShell() {
       return
     }
     setSyncing(true)
-    const result = await syncPending()
+    const result = await syncNow()
     setSyncMessage(result.message)
     setSyncing(false)
   }

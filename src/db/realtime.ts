@@ -3,15 +3,31 @@ import { getNegocioId } from '../lib/negocio'
 import { pullCloudData } from './cloudPull'
 import { syncPending } from './sync'
 
+const REALTIME_TABLES = [
+  'products', 'sales', 'customers', 'credits', 'credit_payments', 'settings', 'users', 'returns', 'quotes',
+  'categories', 'warehouses', 'warehouse_stocks', 'suppliers', 'partners', 'shifts', 'cash_movements',
+  'purchases', 'stock_moves',
+]
+
 let channelName = ''
 let stop: (() => void) | null = null
 let pullTimer: number | undefined
+let pollTimer: number | undefined
+let bootTimer: number | undefined
 
 function schedulePull() {
   window.clearTimeout(pullTimer)
   pullTimer = window.setTimeout(() => {
     void pullCloudData().catch(() => undefined)
   }, 250)
+}
+
+async function refreshFromCloud() {
+  try {
+    await syncPending()
+  } catch {
+    await pullCloudData().catch(() => undefined)
+  }
 }
 
 export function startRealtimeSync(): () => void {
@@ -27,9 +43,8 @@ export function startRealtimeSync(): () => void {
     if (channelName === negocioId) return
     channelStop?.()
     channelName = negocioId
-    const tables = ['products', 'sales', 'customers', 'credits', 'credit_payments', 'settings', 'users', 'returns', 'quotes']
     let channel = supabase.channel(`negocio-${negocioId}`)
-    for (const table of tables) {
+    for (const table of REALTIME_TABLES) {
       channel = channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `negocio_id=eq.${negocioId}` }, () => {
         schedulePull()
       })
@@ -42,9 +57,17 @@ export function startRealtimeSync(): () => void {
   }
 
   void boot()
+  void refreshFromCloud()
+  bootTimer = window.setInterval(() => {
+    void boot()
+  }, 5000)
+  pollTimer = window.setInterval(() => {
+    if (!navigator.onLine) return
+    void refreshFromCloud()
+  }, 15000)
+
   const onOnline = () => {
-    void syncPending().catch(() => undefined)
-    void pullCloudData().catch(() => undefined)
+    void refreshFromCloud()
     void boot()
   }
   window.addEventListener('online', onOnline)
@@ -52,6 +75,8 @@ export function startRealtimeSync(): () => void {
   stop = () => {
     active = false
     window.clearTimeout(pullTimer)
+    window.clearInterval(pollTimer)
+    window.clearInterval(bootTimer)
     window.removeEventListener('online', onOnline)
     channelStop?.()
   }

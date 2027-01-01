@@ -454,12 +454,191 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
     }
   }
 
-  await db.meta.put({ key: LAST_SYNC_KEY, value: String(Date.now()) })
-  return {
-    ok: true,
-    skipped: false,
-    pushed,
-    message: pushed === 0 ? 'Nada pendiente por sincronizar.' : `Se enviaron ${pushed} cambios.`,
+  try {
+    await pushLocalSnapshot()
+    const { pullCloudData } = await import('./cloudPull')
+    const pulled = await pullCloudData()
+    await db.meta.put({ key: LAST_SYNC_KEY, value: String(Date.now()) })
+    return {
+      ok: true,
+      skipped: false,
+      pushed,
+      message: pulled > 0
+        ? `Se enviaron ${pushed} cambios y se descargaron ${pulled} registros.`
+        : pushed === 0 ? 'Nada pendiente por sincronizar.' : `Se enviaron ${pushed} cambios.`,
+    }
+  } catch (error) {
+    return { ok: false, skipped: false, pushed, message: `Error de sincronización: ${formatSyncError(error)}` }
+  }
+}
+
+export async function syncNow(): Promise<SyncResult> {
+  return syncPending()
+}
+
+let flushTimer: number | undefined
+export function flushCloudSoon(): void {
+  if (typeof window === 'undefined') return
+  window.clearTimeout(flushTimer)
+  flushTimer = window.setTimeout(() => {
+    void syncPending().catch(() => undefined)
+  }, 350)
+}
+
+async function pushLocalSnapshot(): Promise<void> {
+  const { pushStoreSettings } = await import('./cloudPull')
+  await pushStoreSettings()
+  const categories = await db.categories.toArray()
+  for (const category of categories) {
+    if (!category.id) continue
+    const { error } = await writeCloudRow('categories', {
+      local_id: category.id,
+      name: category.name,
+      updated_at: new Date(category.updatedAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const warehouses = await db.warehouses.toArray()
+  for (const warehouse of warehouses) {
+    if (!warehouse.id) continue
+    const { error } = await writeCloudRow('warehouses', {
+      local_id: warehouse.id,
+      name: warehouse.name,
+      address: warehouse.address ?? null,
+      active: warehouse.active,
+      updated_at: new Date(warehouse.updatedAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const products = await db.products.toArray()
+  for (const product of products) {
+    if (!product.id) continue
+    const photoPath = await uploadProductPhoto(product)
+    const { error } = await writeCloudRow('products', {
+      ...productPayload(product),
+      photo_path: photoPath,
+      unit: product.unit ?? 'Unidad',
+      size: product.size ?? null,
+      size_group: product.sizeGroup ?? null,
+      pack_size: product.packSize ?? 0,
+      pack_price: product.packPrice ?? 0,
+      pack_label: product.packLabel ?? 'Caja',
+      warranty_days: product.warrantyDays ?? null,
+      weight: product.weight ?? null,
+      weight_unit: product.weightUnit ?? null,
+    }, { onConflict: ['negocio_id,barcode', 'barcode'] })
+    if (error) throw error
+  }
+  const stocks = await db.warehouseStocks.toArray()
+  for (const stock of stocks) {
+    if (!stock.id) continue
+    const { error } = await writeCloudRow('warehouse_stocks', {
+      local_id: stock.id,
+      product_id: stock.productId,
+      warehouse_id: stock.warehouseId,
+      qty: stock.qty,
+      updated_at: new Date(stock.updatedAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const sales = await db.sales.toArray()
+  for (const sale of sales) {
+    if (!sale.id || sale.syncStatus === 'pending') continue
+    const { error } = await writeCloudRow('sales', salePayload(sale))
+    if (error) throw error
+  }
+  const shifts = await db.shifts.toArray()
+  for (const shift of shifts) {
+    if (!shift.id) continue
+    const { error } = await writeCloudRow('shifts', {
+      local_id: shift.id,
+      status: shift.status,
+      opened_at: new Date(shift.openedAt).toISOString(),
+      closed_at: shift.closedAt ? new Date(shift.closedAt).toISOString() : null,
+      opening_amount: shift.openingAmount,
+      cashier: shift.cashier,
+      opened_by: shift.openedBy ?? null,
+      closed_by: shift.closedBy ?? null,
+      counted_cash: shift.countedCash ?? null,
+      expected_cash: shift.expectedCash ?? null,
+      difference: shift.difference ?? null,
+      cash_sales: shift.cashSales ?? 0,
+      card_sales: shift.cardSales ?? 0,
+      transfer_sales: shift.transferSales ?? 0,
+      credit_sales: shift.creditSales ?? 0,
+      customer_payments: shift.customerPayments ?? 0,
+      cash_in_total: shift.cashInTotal ?? 0,
+      expenses_total: shift.expensesTotal ?? 0,
+      returns_total: shift.returnsTotal ?? 0,
+      sales_count: shift.salesCount ?? 0,
+      close_mode: shift.closeMode ?? null,
+      withdrawn_amount: shift.withdrawnAmount ?? null,
+      left_for_next: shift.leftForNext ?? null,
+      note: shift.note ?? null,
+      extra_data: {
+        handover_expected: shift.handoverExpected ?? null,
+        handover_shortage: shift.handoverShortage ?? null,
+        handover_reason: shift.handoverReason ?? null,
+      },
+    })
+    if (error) throw error
+  }
+  const movements = await db.cashMovements.toArray()
+  for (const movement of movements) {
+    if (!movement.id) continue
+    const { error } = await writeCloudRow('cash_movements', {
+      local_id: movement.id,
+      shift_id: movement.shiftId,
+      kind: movement.kind ?? 'out',
+      amount: movement.amount,
+      concept: movement.concept,
+      category: movement.category ?? null,
+      payee: movement.payee ?? null,
+      payment_method: movement.paymentMethod ?? null,
+      receipt: movement.receipt ?? null,
+      registered_by: movement.registeredBy ?? null,
+      created_at: new Date(movement.createdAt).toISOString(),
+    })
+    if (error) throw error
+  }
+  const purchases = await db.purchases.toArray()
+  for (const purchase of purchases) {
+    if (!purchase.id) continue
+    const { error } = await writeCloudRow('purchases', {
+      local_id: purchase.id,
+      supplier_id: purchase.supplierId,
+      supplier_name: purchase.supplierName,
+      created_at: new Date(purchase.createdAt).toISOString(),
+      items: purchase.items,
+      subtotal: purchase.subtotal ?? 0,
+      freight: purchase.freight ?? 0,
+      total: purchase.total,
+      payment_status: purchase.paymentStatus,
+      payment_method: purchase.paymentMethod ?? null,
+      payments: purchase.payments ?? null,
+      initial_payment: purchase.initialPayment ?? 0,
+      balance: purchase.balance,
+      warehouse_name: purchase.warehouseName ?? null,
+      requester_type: purchase.requesterType ?? null,
+      requester_name: purchase.requesterName ?? null,
+      created_by: purchase.createdBy ?? null,
+      shift_id: purchase.shiftId ?? null,
+    })
+    if (error) throw error
+  }
+  const stockMoves = await db.stockMoves.toArray()
+  for (const move of stockMoves) {
+    if (!move.id) continue
+    const { error } = await writeCloudRow('stock_moves', {
+      local_id: move.id,
+      product_id: move.productId,
+      product_name: move.productName,
+      type: move.type,
+      qty: move.qty,
+      reason: move.reason,
+      created_at: new Date(move.createdAt).toISOString(),
+    })
+    if (error) throw error
   }
 }
 
