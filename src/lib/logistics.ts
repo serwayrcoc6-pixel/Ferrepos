@@ -47,15 +47,15 @@ export function fold(value: string): string {
 }
 
 export function measureUnits(settings?: Pick<AppSettings, 'measureUnits'> | null): UnitDefinition[] {
-  return settings?.measureUnits ?? DEFAULT_UNITS
+  return Array.isArray(settings?.measureUnits) ? settings.measureUnits : DEFAULT_UNITS
 }
 
 export function deliveryZones(settings?: Pick<AppSettings, 'deliveryZones'> | null): DeliveryZone[] {
-  return settings?.deliveryZones ?? DEFAULT_ZONES
+  return Array.isArray(settings?.deliveryZones) ? settings.deliveryZones : DEFAULT_ZONES
 }
 
 export function vehicles(settings?: Pick<AppSettings, 'vehicles'> | null): Vehicle[] {
-  return settings?.vehicles ?? DEFAULT_VEHICLES
+  return Array.isArray(settings?.vehicles) ? settings.vehicles : DEFAULT_VEHICLES
 }
 
 export function newId(): string {

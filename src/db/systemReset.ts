@@ -87,8 +87,8 @@ export function resetFolio(settings: Pick<AppSettings, 'folio'>): FolioSettings 
 function cleanSettings(settings: AppSettings): AppSettings {
   const macros = settings.macros && {
     ...settings.macros,
-    items: settings.macros.items
-      .map((item) => ({ ...item, steps: item.steps.filter((step) => step.kind !== 'product' && step.kind !== 'customer') }))
+    items: (Array.isArray(settings.macros.items) ? settings.macros.items : [])
+      .map((item) => ({ ...item, steps: (Array.isArray(item.steps) ? item.steps : []).filter((step) => step.kind !== 'product' && step.kind !== 'customer') }))
       .filter((item) => item.steps.length > 0),
   }
   return { ...settings, id: 'main', folio: resetFolio(settings), macros }

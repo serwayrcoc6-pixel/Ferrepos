@@ -21,8 +21,8 @@ export const DEFAULT_MACROS: Macro[] = [
 
 export function macroSettings(settings?: Pick<AppSettings, 'macros'> | null): MacroSettings {
   return {
-    shortcuts: settings?.macros?.shortcuts ?? Object.fromEntries(COMMANDS.map((command) => [command.id, command.key])),
-    items: settings?.macros?.items ?? DEFAULT_MACROS,
+    shortcuts: settings?.macros?.shortcuts && typeof settings.macros.shortcuts === 'object' ? settings.macros.shortcuts : Object.fromEntries(COMMANDS.map((command) => [command.id, command.key])),
+    items: Array.isArray(settings?.macros?.items) ? settings.macros.items : DEFAULT_MACROS,
   }
 }
 

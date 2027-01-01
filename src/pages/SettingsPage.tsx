@@ -210,7 +210,7 @@ export function SettingsPage() {
         loyaltyExpireDays: Math.max(0, Math.floor(parseMoney(drafts.loyaltyExpireDays))),
         exchangeRate: Math.max(0, parseMoney(drafts.exchangeRate)),
         deliveryFee: Math.max(0, parseMoney(drafts.deliveryFee)),
-        dualCurrency: form.modules.dualCurrency,
+        dualCurrency: Boolean(form.modules?.dualCurrency),
       })
       applyPalette(form.palette, form.lightPalette)
       setSaved(true)
@@ -230,11 +230,11 @@ export function SettingsPage() {
   const sampleSpend = Math.max(step * 10, minPurchase)
   const samplePoints = loyaltyEarned(sampleSpend, step, perStep, minPurchase)
   const liveRate = form.taxEnabled ? Math.max(0, parseMoney(drafts.taxRate)) : 0
-  const live: AppSettings = { ...form, folio: folioPreview?.folio ?? settings?.folio, exchangeRate: parseMoney(drafts.exchangeRate), dualCurrency: form.modules.dualCurrency, taxRate: liveRate, loyaltyExpireDays: expireDays }
+  const live: AppSettings = { ...form, folio: folioPreview?.folio ?? settings?.folio, exchangeRate: parseMoney(drafts.exchangeRate), dualCurrency: Boolean(form.modules?.dualCurrency), taxRate: liveRate, loyaltyExpireDays: expireDays }
   const sampleSubtotal = 180
   const sampleTax = applyTax(sampleSubtotal, liveRate, form.taxMode)
   const sampleSale: Sale = {
-    id: folioPreview?.id ?? settings?.folio?.segments.at(-1)?.fromId ?? 128,
+    id: folioPreview?.id ?? (Array.isArray(settings?.folio?.segments) ? settings.folio.segments.at(-1)?.fromId : undefined) ?? 128,
     createdAt: previewNow,
     cashierName: session.user?.name ?? 'Administrador',
     customerId: 1,
@@ -254,8 +254,8 @@ export function SettingsPage() {
     pointsEarned: loyaltyEarned(sampleTax.total, step, perStep, minPurchase),
     pointsBalance: 12 + loyaltyEarned(sampleTax.total, step, perStep, minPurchase),
     pointsValidDays: expireDays,
-    secondaryCurrency: live.modules.dualCurrency && live.exchangeRate > 0 ? live.secondaryCurrency : undefined,
-    secondaryTotal: live.modules.dualCurrency && live.exchangeRate > 0 ? toSecondary(sampleTax.total, live.exchangeRate) : undefined,
+    secondaryCurrency: live.modules?.dualCurrency && live.exchangeRate > 0 ? live.secondaryCurrency : undefined,
+    secondaryTotal: live.modules?.dualCurrency && live.exchangeRate > 0 ? toSecondary(sampleTax.total, live.exchangeRate) : undefined,
     syncStatus: 'pending',
   }
 
@@ -270,7 +270,7 @@ export function SettingsPage() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {SECTIONS.filter((item) => ((item.id !== 'modulos' && item.id !== 'correo') || session.admin) && (item.id !== 'puntos' || form.modules.loyalty) && (item.id !== 'cotizaciones' || form.modules.quotes)).map((item) => (
+        {SECTIONS.filter((item) => ((item.id !== 'modulos' && item.id !== 'correo') || session.admin) && (item.id !== 'puntos' || form.modules?.loyalty) && (item.id !== 'cotizaciones' || form.modules?.quotes)).map((item) => (
           <button key={item.id} type="button" onClick={() => setSection(item.id)} className={`rounded-full px-3 py-2 text-sm ${section === item.id ? 'bg-cyan-400 text-slate-950' : 'bg-white/10'}`}>
             {item.label}
           </button>
@@ -328,11 +328,11 @@ export function SettingsPage() {
                 </select>
               </Field>
               <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={form.modules.dualCurrency} onChange={(event) => setModule('dualCurrency', event.target.checked)} />
+                <input type="checkbox" checked={Boolean(form.modules?.dualCurrency)} onChange={(event) => setModule('dualCurrency', event.target.checked)} />
                 Uso de 2 monedas
               </label>
               <p className="text-xs text-slate-500">Ejemplo: la venta se cobra en quetzales y el ticket también muestra el equivalente en dólares.</p>
-              {form.modules.dualCurrency ? (
+              {form.modules?.dualCurrency ? (
                 <>
                   <Field label="Segunda moneda" help="La moneda de referencia. Ejemplo: Dólar (USD).">
                     <select value={form.secondaryCurrency} onChange={(event) => patch({ secondaryCurrency: event.target.value })} className="field">
@@ -489,16 +489,16 @@ export function SettingsPage() {
                 <h3 className="font-semibold">Herramientas avanzadas del POS</h3>
                 <p className="mt-1 text-xs text-slate-400">Cada cambio se aplica de inmediato en el Punto de Venta.</p>
                 <div className="mt-3 grid gap-2">
-                  <Switch label="Activar herramientas avanzadas del POS" help="Interruptor general para calculadora, carritos en espera, envíos y más vendidos." checked={form.modules.posAdvanced} onChange={(value) => setModule('posAdvanced', value)} />
+                  <Switch label="Activar herramientas avanzadas del POS" help="Interruptor general para calculadora, carritos en espera, envíos y más vendidos." checked={Boolean(form.modules?.posAdvanced)} onChange={(value) => setModule('posAdvanced', value)} />
                   {([
                     ['posCalculator', 'Calculadora', 'Calculadora rápida en la barra del Punto de Venta.'],
                     ['posHeldCarts', 'Carritos en espera', 'Pausa una venta y recupérala después.'],
                     ['posDelivery', 'Envíos', 'Opción de envío a domicilio con costo de flete.'],
                     ['posBestSellers', 'Más vendidos', 'Productos más vendidos del día, la semana o el mes sobre el catálogo.'],
                   ] as [keyof ModuleFlags, string, string][]).map(([key, label, help]) => (
-                    <Switch key={key} label={label} help={help} checked={form.modules.posAdvanced && form.modules[key]} disabled={!form.modules.posAdvanced} onChange={(value) => setModule(key, value)} />
+                    <Switch key={key} label={label} help={help} checked={Boolean(form.modules?.posAdvanced && form.modules[key])} disabled={!form.modules?.posAdvanced} onChange={(value) => setModule(key, value)} />
                   ))}
-                  <Switch label="Barra de categorías" help="Muestra las categorías sobre el catálogo para filtrar productos con un clic." checked={form.modules.posCategories} onChange={(value) => setModule('posCategories', value)} />
+                  <Switch label="Barra de categorías" help="Muestra las categorías sobre el catálogo para filtrar productos con un clic." checked={Boolean(form.modules?.posCategories)} onChange={(value) => setModule('posCategories', value)} />
                 </div>
                 {moduleNotice ? <p className="mt-2 text-xs text-cyan-200" role="status">{moduleNotice}</p> : null}
               </div>
@@ -518,7 +518,7 @@ export function SettingsPage() {
 
           {section === 'correo' && session.admin ? <EmailSettingsPanel /> : null}
 
-          {section === 'macros' ? <MacroSettingsPanel enabled={form.modules.macros} onToggle={(value) => setModule('macros', value)} /> : null}
+          {section === 'macros' ? <MacroSettingsPanel enabled={Boolean(form.modules?.macros)} onToggle={(value) => setModule('macros', value)} /> : null}
 
           {section === 'apariencia' ? (
             <div>
@@ -564,7 +564,7 @@ export function SettingsPage() {
                 <p className="mt-1 text-xs text-slate-400">Apaga lo que tu negocio no usa. Cada cambio se aplica de inmediato en menús, formularios y tablas.</p>
                 <div className="mt-3 grid gap-2 lg:grid-cols-2">
                   {MODULES.map(([key, label, help]) => (
-                    <Switch key={key} label={label} help={help} checked={form.modules[key]} disabled={key === 'quoteConversion' && !form.modules.quotes} onChange={(value) => setModule(key, value)} />
+                    <Switch key={key} label={label} help={help} checked={Boolean(form.modules?.[key])} disabled={key === 'quoteConversion' && !form.modules?.quotes} onChange={(value) => setModule(key, value)} />
                   ))}
                 </div>
                 {moduleNotice ? <p className="mt-2 text-xs text-cyan-200" role="status">{moduleNotice}</p> : null}

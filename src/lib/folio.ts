@@ -5,7 +5,12 @@ export const DEFAULT_FOLIO: FolioSettings = { label: 'Folio', prefix: 'FP-', dig
 let current: FolioSettings = DEFAULT_FOLIO
 
 export function folioSettings(settings?: Pick<AppSettings, 'folio'> | null): FolioSettings {
-  return settings?.folio ? { ...DEFAULT_FOLIO, ...settings.folio } : DEFAULT_FOLIO
+  if (!settings?.folio) return DEFAULT_FOLIO
+  return {
+    ...DEFAULT_FOLIO,
+    ...settings.folio,
+    segments: Array.isArray(settings.folio.segments) ? settings.folio.segments : [],
+  }
 }
 
 export function rememberFolio(settings?: Pick<AppSettings, 'folio'> | null): void {
@@ -14,7 +19,8 @@ export function rememberFolio(settings?: Pick<AppSettings, 'folio'> | null): voi
 
 export function folioNumber(id: number | undefined, config: FolioSettings = current): number {
   const value = id ?? 0
-  const segment = [...config.segments].reverse().find((item) => item.fromId <= value)
+  const segments = Array.isArray(config.segments) ? config.segments : []
+  const segment = [...segments].reverse().find((item) => item.fromId <= value)
   return segment ? segment.start + (value - segment.fromId) : value
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { AppShell } from './components/AppShell'
 import { ModuleGate } from './components/ModuleGate'
 import { RequirePermission } from './components/RequirePermission'
@@ -22,6 +22,7 @@ import { DashboardPage } from './pages/DashboardPage'
 import { DeliveriesPage } from './pages/DeliveriesPage'
 import { InventoryPage } from './pages/InventoryPage'
 import { IdleLock } from './components/IdleLock'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { LoginPage } from './pages/LoginPage'
 import { PartnersPage } from './pages/PartnersPage'
 import { PayrollPage } from './pages/PayrollPage'
@@ -86,6 +87,17 @@ function Gate() {
   return (
     <>
     <BrowserRouter>
+      <ShieldedRoutes />
+    </BrowserRouter>
+    <IdleLock />
+    </>
+  )
+}
+
+function ShieldedRoutes() {
+  const location = useLocation()
+  return (
+    <ErrorBoundary key={location.pathname}>
       <Routes>
         <Route element={<AppShell />}>
           <Route index element={<HomeRoute />} />
@@ -117,9 +129,7 @@ function Gate() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
-    </BrowserRouter>
-    <IdleLock />
-    </>
+    </ErrorBoundary>
   )
 }
 
@@ -179,8 +189,10 @@ export default function App() {
   }
 
   return (
-    <SessionProvider>
-      <Gate />
-    </SessionProvider>
+    <ErrorBoundary>
+      <SessionProvider>
+        <Gate />
+      </SessionProvider>
+    </ErrorBoundary>
   )
 }

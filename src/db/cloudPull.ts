@@ -7,6 +7,7 @@ import { ensureLocalNegocio, getNegocioId, resolveRemoteNegocio, setNegocioId } 
 import { extraDataOf } from './cloudColumns'
 import { writeCloudRow } from './cloudWrite'
 import { storedImageToBlob, toStoredImage, type StoredImage } from '../lib/storedImage'
+import { normalizeSettings } from '../lib/settings'
 
 type Row = Record<string, unknown>
 
@@ -644,7 +645,7 @@ export async function pullCloudData(): Promise<number> {
       quoteNote: text(extra.quote_note) || current?.quoteNote,
       showQuoteNote: extra.show_quote_note == null ? current?.showQuoteNote : Boolean(extra.show_quote_note),
     }
-    await db.settings.put(next)
+    await db.settings.put(normalizeSettings(next))
     pulled += 1
   }
 

@@ -6,7 +6,7 @@ export const DEFAULT_SIZE_GROUPS: SizeGroup[] = [
 ]
 
 export function sizeGroups(settings?: Pick<AppSettings, 'sizeGroups'> | null): SizeGroup[] {
-  return settings?.sizeGroups ?? DEFAULT_SIZE_GROUPS
+  return Array.isArray(settings?.sizeGroups) ? settings.sizeGroups : DEFAULT_SIZE_GROUPS
 }
 
 export function parseSizes(raw: string): string[] {

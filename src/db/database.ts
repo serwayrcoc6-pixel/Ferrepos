@@ -3,6 +3,7 @@ import { rememberWeightUnit } from '../lib/logistics'
 import Dexie, { type Table } from 'dexie'
 import { DEFAULT_MODULES, DEFAULT_PDF, DEFAULT_TICKET } from '../types'
 import { DEFAULT_PRINT_RULES } from '../lib/printRules'
+import { normalizeSettings } from '../lib/settings'
 import type {
   Warranty,
   Campaign,
@@ -408,19 +409,9 @@ export async function getSettings(): Promise<AppSettings> {
   const current = await db.settings.get('main')
   rememberFolio(current)
   rememberWeightUnit(current)
-  if (current) {
-    return {
-      ...DEFAULT_SETTINGS,
-      ...current,
-      id: 'main',
-      modules: { ...DEFAULT_MODULES, ...current.modules },
-      pdf: { ...DEFAULT_PDF, ...current.pdf, secondaryColor: current.pdf?.secondaryColor ?? current.pdf?.color ?? DEFAULT_PDF.color },
-      ticket: { ...DEFAULT_TICKET, ...current.ticket },
-      printRules: { ...DEFAULT_PRINT_RULES, ...current.printRules },
-    }
-  }
+  if (current) return normalizeSettings(current)
   await db.settings.put(DEFAULT_SETTINGS)
-  return DEFAULT_SETTINGS
+  return normalizeSettings(DEFAULT_SETTINGS)
 }
 
 export async function getOpenShift(): Promise<CashShift | undefined> {
