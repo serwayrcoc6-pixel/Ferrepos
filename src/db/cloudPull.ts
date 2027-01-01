@@ -874,10 +874,14 @@ async function pullCloudDataNow(): Promise<number> {
   if (remoteSettings) {
     const current = await db.settings.get('main')
     const extra = extraDataOf(remoteSettings)
-    const logoPath = text(remoteSettings.logo_path) || text(extra.logo_path)
-    const ticketLogoPath = text(extra.ticket_logo_path)
-    const logo = (await toStoredImage(current?.logo)) ?? (logoPath ? await downloadStorageImage(logoPath) : undefined)
-    const ticketLogo = (await toStoredImage(current?.ticketLogo)) ?? (ticketLogoPath ? await downloadStorageImage(ticketLogoPath) : undefined)
+    const logoPath = text(remoteSettings.logo_path) || text(extra.logo_path) || (negocioId ? `${negocioId}/logo.webp` : '')
+    const ticketLogoPath = text(extra.ticket_logo_path) || (negocioId ? `${negocioId}/ticket-logo.png` : '')
+    const remoteLogo = (typeof extra.logo_data === 'string' && extra.logo_data.startsWith('data:image/') ? extra.logo_data : undefined)
+      ?? (logoPath ? await downloadStorageImage(logoPath) : undefined)
+    const remoteTicketLogo = (typeof extra.ticket_logo_data === 'string' && extra.ticket_logo_data.startsWith('data:image/') ? extra.ticket_logo_data : undefined)
+      ?? (ticketLogoPath ? await downloadStorageImage(ticketLogoPath) : undefined)
+    const logo = remoteLogo ?? (await toStoredImage(current?.logo))
+    const ticketLogo = remoteTicketLogo ?? (await toStoredImage(current?.ticketLogo))
     const next: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...current,
@@ -951,8 +955,10 @@ export async function pushStoreSettings(): Promise<void> {
   const settings = await getSettings()
   if (!settings.negocioId && !settings.storeName && !settings.storeAddress && !settings.storePhone) return
   const negocioId = settings.negocioId || (await getNegocioId())
-  const logoPath = settings.logo ? await uploadStoreLogo(settings.logo) : null
-  const ticketLogoPath = settings.ticketLogo ? await uploadTicketLogo(settings.ticketLogo) : null
+  const logoData = await toStoredImage(settings.logo)
+  const ticketLogoData = await toStoredImage(settings.ticketLogo)
+  const logoPath = logoData ? await uploadStoreLogo(logoData) : null
+  const ticketLogoPath = ticketLogoData ? await uploadTicketLogo(ticketLogoData) : null
   const written = await writeCloudRow('settings', {
     id: negocioId || 'main',
     negocio_id: negocioId ?? null,
@@ -1007,6 +1013,8 @@ export async function pushStoreSettings(): Promise<void> {
       light_palette: settings.lightPalette ?? null,
       logo_path: logoPath,
       ticket_logo_path: ticketLogoPath,
+      logo_data: logoData ?? null,
+      ticket_logo_data: ticketLogoData ?? null,
       pos_style: settings.posStyle,
       quote_note: settings.quoteNote ?? null,
       show_quote_note: Boolean(settings.showQuoteNote),

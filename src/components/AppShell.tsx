@@ -263,13 +263,15 @@ export function AppShell() {
     }
   }
 
+  const pendingCount = pending ?? 0
+  const needsSync = pendingCount > 0 || cloudChanges
   const statusLabel = !online
     ? 'Sin internet'
     : cloudChanges
-      ? 'Cambios en nube'
+      ? 'Cambios en nube · Tocar para sincronizar'
       : isSupabaseConfigured()
-        ? pending
-          ? `${pending} por sincronizar`
+        ? pendingCount
+          ? `${pendingCount} por sincronizar`
           : 'En línea'
         : 'Modo local'
 
@@ -319,7 +321,7 @@ export function AppShell() {
       {posMode ? null : (
       <aside className="glass sticky top-0 z-20 hidden h-screen w-60 shrink-0 flex-col border-r border-white/10 p-3 md:flex">
         <button type="button" onClick={() => navigate('/')} className="mb-3 flex shrink-0 items-center gap-3 px-2 text-left" aria-label="Ir a Resumen">
-          <StoreLogo logo={settings?.logo} name={settings?.storeName ?? 'FerrePOS'} />
+          <StoreLogo logo={settings?.logo} name={settings?.storeName ?? 'FerrePOS'} fallback />
           <div className="min-w-0">
             <p className="text-xs uppercase tracking-[0.28em] text-cyan-300">Ferretería</p>
             <h1 className="mt-1 truncate text-xl font-semibold tracking-tight">{settings?.storeName ?? 'FerrePOS'}</h1>
@@ -368,6 +370,7 @@ export function AppShell() {
                   <p className="truncate text-sm font-semibold">{settings?.storeName ?? 'Ferretería'}</p>
                 </button>
                 <div className="hidden items-center gap-2 md:flex">
+                  <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
                   <Boxes className="h-4 w-4 text-cyan-300" />
                   <span className="text-sm text-slate-300">{shift ? 'Turno abierto' : 'Caja cerrada'}</span>
                 </div>
@@ -400,14 +403,20 @@ export function AppShell() {
               type="button"
               onClick={() => void handleSync()}
               disabled={syncing}
-              title={cloudChanges ? 'Cambios en nube · Tocar para sincronizar' : (syncMessage || 'Sincronizar')}
-              aria-label={cloudChanges ? 'Cambios en nube · Tocar para sincronizar' : `${statusLabel}. Sincronizar`}
-              className={`flex items-center gap-1.5 rounded-full px-2.5 py-2 text-xs disabled:opacity-60 sm:gap-2 sm:px-3 ${cloudChanges ? 'bg-amber-300 font-semibold text-slate-950 shadow-[0_0_0_2px_rgba(252,211,77,0.55)]' : 'bg-white/5 text-slate-300'}`}
+              title={syncing ? 'Sincronizando...' : statusLabel}
+              aria-label={syncing ? 'Sincronizando...' : statusLabel}
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-2 text-xs disabled:opacity-60 sm:gap-2 sm:px-3 ${
+                !online
+                  ? 'bg-white/5 text-slate-300'
+                  : needsSync
+                    ? 'bg-amber-300 font-semibold text-slate-950 shadow-[0_0_0_2px_rgba(252,211,77,0.55)]'
+                    : 'bg-emerald-400/20 text-emerald-100 ring-1 ring-emerald-400/40'
+              }`}
             >
-              {online ? <Wifi className={`h-4 w-4 ${cloudChanges ? 'text-slate-950' : 'text-cyan-300'}`} /> : <WifiOff className="h-4 w-4 text-orange-300" />}
-              <span className={cloudChanges ? 'inline' : 'hidden lg:inline'}>{statusLabel}</span>
+              <span className={`h-2.5 w-2.5 rounded-full ${!online ? 'bg-orange-300' : needsSync ? 'bg-amber-500' : 'bg-emerald-400'}`} aria-hidden="true" />
+              {online ? <Wifi className={`h-4 w-4 ${needsSync ? 'text-slate-950' : 'text-emerald-300'}`} /> : <WifiOff className="h-4 w-4 text-orange-300" />}
+              <span className="inline max-w-[11rem] truncate sm:max-w-none">{syncing ? 'Sincronizando...' : statusLabel}</span>
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-              <span className={cloudChanges ? 'inline' : 'hidden xl:inline'}>{syncing ? 'Sincronizando...' : cloudChanges ? 'Cambios en nube · Tocar para sincronizar' : 'Sincronizar'}</span>
             </button>
             <button
               type="button"

@@ -1,10 +1,11 @@
 {
-  "version": "0.1.41",
-  "appVersion": "0041",
+  "version": "0.1.42",
+  "appVersion": "0042",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "Un empleado o un usuario con contraseña restablecida ya puede entrar en un dispositivo nuevo con correo o usuario, contraseña y PIN, aunque Auth todavía tenga la clave anterior.",
-    "La sincronización entre el .exe y la PWA envía y descarga todas las tablas del negocio, y la barra superior avisa Cambios en nube · Tocar para sincronizar.",
-    "El logotipo y el nombre del negocio en la esquina superior izquierda del móvil abren Resumen."
+    "El login de empleado en Supabase ya encuentra hmac y digest de pgcrypto, aunque esas funciones estén en el esquema extensions.",
+    "La barra superior muestra un solo aviso de sincronización: verde si no hay pendientes y amarillo si hay cambios locales o en la nube.",
+    "El logotipo del negocio se sincroniza por negocio_id y se usa igual en el encabezado de la PWA y del .exe.",
+    "La PWA guarda la navegación en caché para reabrir sin internet. En ventana privada el navegador puede impedir esa caché."
   ]
 }

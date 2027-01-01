@@ -4,7 +4,12 @@
 -- cuyo UUID esté en public.sync_members.
 -- Los PIN y las contraseñas en texto no se guardan. En users viajan hashes del PIN y de la contraseña para el acceso multi-dispositivo.
 
-create extension if not exists "pgcrypto";
+do $$
+begin
+  create extension if not exists pgcrypto with schema extensions;
+exception when others then
+  create extension if not exists pgcrypto;
+end $$;
 
 -- Productos
 create table if not exists public.products (
@@ -1349,10 +1354,43 @@ end $$;
 alter table public.users add column if not exists password_salt text;
 alter table public.users add column if not exists password_hash text;
 
+create or replace function public.ferrepos_hmac_sha256(data bytea, key bytea)
+returns bytea
+language plpgsql
+immutable
+set search_path = public, extensions
+as $$
+begin
+  begin
+    return extensions.hmac(data, key, 'sha256'::text);
+  exception
+    when undefined_function or invalid_schema_name then
+      return hmac(data, key, 'sha256'::text);
+  end;
+end;
+$$;
+
+create or replace function public.ferrepos_digest_sha256(data bytea)
+returns bytea
+language plpgsql
+immutable
+set search_path = public, extensions
+as $$
+begin
+  begin
+    return extensions.digest(data, 'sha256'::text);
+  exception
+    when undefined_function or invalid_schema_name then
+      return digest(data, 'sha256'::text);
+  end;
+end;
+$$;
+
 create or replace function public.ferrepos_pbkdf2_sha256(secret text, salt text, iterations integer)
 returns text
 language plpgsql
 immutable
+set search_path = public, extensions
 as $$
 declare
   block bytea;
@@ -1361,10 +1399,10 @@ declare
   result bytea;
 begin
   block := decode('00000001', 'hex');
-  digest := hmac(convert_to(salt, 'UTF8') || block, convert_to(secret, 'UTF8'), 'sha256');
+  digest := public.ferrepos_hmac_sha256(convert_to(salt, 'UTF8') || block, convert_to(secret, 'UTF8'));
   result := digest;
   for i in 2..iterations loop
-    digest := hmac(digest, convert_to(secret, 'UTF8'), 'sha256');
+    digest := public.ferrepos_hmac_sha256(digest, convert_to(secret, 'UTF8'));
     result := result # digest;
   end loop;
   return encode(result, 'hex');
@@ -1375,6 +1413,7 @@ create or replace function public.ferrepos_verify_secret(secret text, salt text,
 returns boolean
 language plpgsql
 immutable
+set search_path = public, extensions
 as $$
 declare
   clean text := trim(coalesce(secret, ''));
@@ -1394,7 +1433,7 @@ begin
     rounds := split_part(saved, '$', 2)::integer;
     return saved = ('pbkdf2$' || rounds || '$' || public.ferrepos_pbkdf2_sha256(clean, salt, rounds));
   end if;
-  return saved = encode(digest(convert_to(salt || ':' || clean, 'UTF8'), 'sha256'), 'hex');
+  return saved = encode(public.ferrepos_digest_sha256(convert_to(salt || ':' || clean, 'UTF8')), 'hex');
 end;
 $$;
 
@@ -1402,7 +1441,7 @@ create or replace function public.login_employee_profile(p_identifier text, p_pa
 returns jsonb
 language plpgsql
 security definer
-set search_path = public
+set search_path = public, extensions
 set statement_timeout = '20s'
 as $$
 declare
@@ -1607,8 +1646,14 @@ begin
 end;
 $$;
 
+revoke all on function public.ferrepos_hmac_sha256(bytea, bytea) from public;
+revoke all on function public.ferrepos_digest_sha256(bytea) from public;
 revoke all on function public.ferrepos_pbkdf2_sha256(text, text, integer) from public;
 revoke all on function public.ferrepos_verify_secret(text, text, text) from public;
+grant execute on function public.ferrepos_hmac_sha256(bytea, bytea) to anon, authenticated;
+grant execute on function public.ferrepos_digest_sha256(bytea) to anon, authenticated;
+grant execute on function public.ferrepos_pbkdf2_sha256(text, text, integer) to anon, authenticated;
+grant execute on function public.ferrepos_verify_secret(text, text, text) to anon, authenticated;
 revoke all on function public.login_employee_profile(text, text, text) from public;
 revoke all on function public.claim_employee_sync(text, text, text) from public;
 revoke all on function public.pull_negocio_rows(text, text, text, text) from public;
