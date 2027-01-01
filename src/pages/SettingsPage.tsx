@@ -15,6 +15,7 @@ import { updateOwnPreferences } from '../db/admin'
 import { saveModuleFlag, savePosStyle, saveStoreSettings } from '../db/operations'
 import { CURRENCIES, toSecondary } from '../lib/currency'
 import { compressLogo, formatBytes } from '../lib/image'
+import { toStoredImage } from '../lib/storedImage'
 import { formatMoney, parseMoney } from '../lib/money'
 import { applyPalette, applyTheme, isLightPalette, PALETTES, THEME_OPTIONS, type Palette } from '../lib/palette'
 import { PdfPreview } from '../components/PdfPreview'
@@ -119,7 +120,8 @@ export function SettingsPage() {
     setError('')
     try {
       const compressed = await compressLogo(file)
-      setForm((current) => ({ ...current, logo: compressed.blob }))
+      const logo = await toStoredImage(compressed.blob)
+      setForm((current) => ({ ...current, logo }))
       markDirty()
       setLogoInfo(`${compressed.type} · ${formatBytes(compressed.bytes)}`)
     } catch (err) {

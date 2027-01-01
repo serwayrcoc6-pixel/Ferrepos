@@ -2,6 +2,7 @@ import { assertPermission } from '../lib/access'
 import { campaignHtml, campaignRecipients, campaignStatus, campaignText, normalizeCoupon } from '../lib/campaigns'
 import { roundMoney } from '../lib/money'
 import type { Campaign } from '../types'
+import { storedImageToBlob, toStoredImage, type StoredImage } from '../lib/storedImage'
 import { db, getSettings } from './database'
 import { sendCampaignBatch } from './mail'
 
@@ -48,6 +49,7 @@ export async function saveCampaign(input: CampaignInput): Promise<number> {
   const record: Campaign = {
     ...input,
     storeName, title, body, couponCode, discountValue, customerIds,
+    image: await toStoredImage(input.image),
     sentTo: current?.sentTo, sentAt: current?.sentAt,
     createdAt: current?.createdAt ?? now, updatedAt: now,
   }
@@ -65,7 +67,9 @@ export async function deleteCampaign(id: number): Promise<void> {
   await db.campaigns.delete(id)
 }
 
-async function emailImage(blob: Blob, cid: string, max: number, type: 'image/jpeg' | 'image/png') {
+async function emailImage(image: StoredImage, cid: string, max: number, type: 'image/jpeg' | 'image/png') {
+  const blob = await storedImageToBlob(image)
+  if (!blob) throw new Error('No se pudo leer la imagen.')
   const bitmap = await createImageBitmap(blob)
   const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height))
   const canvas = document.createElement('canvas')

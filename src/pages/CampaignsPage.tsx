@@ -15,6 +15,7 @@ import { useOnline } from '../hooks/useOnline'
 import { CAMPAIGN_STATUS_LABELS, campaignRecipients, campaignStatus, couponLabel, normalizeCoupon, validityLabel, type CampaignStatus } from '../lib/campaigns'
 import { formatDateTime, toDateInput } from '../lib/dates'
 import { compressPromoImage, formatBytes } from '../lib/image'
+import { storedImageBytes, toStoredImage, type StoredImage } from '../lib/storedImage'
 import { parseMoney } from '../lib/money'
 import type { AppSettings, Campaign, Customer, DiscountMode } from '../types'
 
@@ -24,7 +25,7 @@ interface Form {
   showLogo: boolean
   title: string
   body: string
-  image?: Blob
+  image?: StoredImage
   withCoupon: boolean
   couponCode: string
   discountMode: DiscountMode
@@ -220,7 +221,7 @@ export function CampaignsPage() {
   )
 }
 
-function Thumb({ image }: { image?: Blob }) {
+function Thumb({ image }: { image?: StoredImage }) {
   const url = useObjectUrl(image)
   if (!url) return <span className="grid h-16 w-24 shrink-0 place-items-center rounded-2xl bg-white/5"><Megaphone className="h-6 w-6 text-slate-400" /></span>
   return <img src={url} alt="" className="h-16 w-24 shrink-0 rounded-2xl object-cover" />
@@ -246,7 +247,7 @@ function CampaignEditor({ form, settings, customers, onChange, onCancel, onSaved
     setError('')
     try {
       const compressed = await compressPromoImage(file)
-      set({ image: compressed.blob })
+      set({ image: await toStoredImage(compressed.blob) })
       setImageInfo(`WebP · ${formatBytes(compressed.bytes)}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar la imagen.')
@@ -294,7 +295,7 @@ function CampaignEditor({ form, settings, customers, onChange, onCancel, onSaved
             <input type="file" accept="image/*" className="sr-only" onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = '' }} />
           </label>
           {form.image ? <button type="button" onClick={() => { set({ image: undefined }); setImageInfo('') }} className="inline-flex items-center gap-1 text-xs text-slate-400"><X className="h-3.5 w-3.5" />Quitar</button> : null}
-          <span className="text-xs text-slate-400">{imageInfo || (form.image ? `WebP · ${formatBytes(form.image.size)}` : 'Se comprime a WebP.')}</span>
+          <span className="text-xs text-slate-400">{imageInfo || (form.image ? `WebP · ${formatBytes(storedImageBytes(form.image))}` : 'Se comprime a WebP.')}</span>
         </div>
 
         <Switch label="Incluir cupón de descuento" checked={form.withCoupon} onChange={(withCoupon) => set({ withCoupon })} />

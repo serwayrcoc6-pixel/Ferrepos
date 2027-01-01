@@ -12,20 +12,11 @@ import { BACKUP_TABLES, encodeBackup, PRIVATE_META, SMTP_SECRET_KEY, withoutCred
 
 const TABLES = BACKUP_TABLES
 
-function dataToBlob(value: string): Blob {
-  const [header, data] = value.split(',')
-  const type = header.match(/data:(.*?);base64/)?.[1] || 'application/octet-stream'
-  const binary = atob(data || '')
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
-  return new Blob([bytes], { type })
-}
-
 function decodeValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => decodeValue(item))
   if (value && typeof value === 'object') {
     const record = value as Record<string, unknown>
-    if (typeof record.__blob === 'string') return dataToBlob(record.__blob)
+    if (typeof record.__blob === 'string') return record.__blob
     return Object.fromEntries(Object.entries(record).map(([key, item]) => [key, decodeValue(item)]))
   }
   return value

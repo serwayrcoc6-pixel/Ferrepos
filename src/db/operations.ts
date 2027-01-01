@@ -11,6 +11,7 @@ import { calcDiscount, formatMoney, roundMoney } from '../lib/money'
 import { resolveLinePrice } from '../lib/pricing'
 import { baseUnit, PURCHASE_PAY_LABELS, type FreightInfo, type PurchasePayMethod, type PurchaseSplit, type DownPaymentMethod, type Permission, type WeightUnit } from '../types'
 import { toDateInput } from '../lib/dates'
+import { toStoredImage } from '../lib/storedImage'
 import { buildCreditPlan, creditTermsProblem, DOWN_PAYMENT_METHODS, salePayments, creditLimitError, creditLimitOf, creditRefund, creditRules, customerCreditTerms, customerSchedule, installmentInMora, resolveCreditTerms } from '../lib/credit'
 import { authorizeCreditOverride } from '../lib/creditAuth'
 import { promoPrice } from '../lib/promotions'
@@ -72,7 +73,7 @@ export interface ProductInput {
   warrantyDays?: number
   weight?: number
   weightUnit?: WeightUnit
-  photo?: Blob
+  photo?: import('../lib/storedImage').StoredImage
   clearPhoto?: boolean
 }
 
@@ -207,7 +208,7 @@ export async function saveProduct(input: ProductInput, id?: number): Promise<num
     const before = await warehouseQty(id, warehouse)
     if (input.stock > before) assertPermission('stockAdjust')
     if (input.stock < before) assertPermission('stockDecrease')
-    const photo = input.clearPhoto ? undefined : (input.photo ?? current.photo)
+    const photo = input.clearPhoto ? undefined : await toStoredImage(input.photo ?? current.photo)
     await db.products.put({ ...current, ...fields, photo })
     await setWarehouseQty(id, warehouse, input.stock)
     await enqueueSync('products', id, 'upsert')
@@ -216,7 +217,7 @@ export async function saveProduct(input: ProductInput, id?: number): Promise<num
 
   const newId = await db.products.add({
     ...fields,
-    photo: input.photo,
+    photo: await toStoredImage(input.photo),
     createdAt: now,
   })
   await setWarehouseQty(newId, warehouse, input.stock)
@@ -1252,7 +1253,7 @@ export async function saveStoreSettings(settings: AppSettings): Promise<void> {
   assertPermission('adminEdit')
   if (settings.storePhone.trim() && !/^[\d\s()+.-]{5,25}$/.test(settings.storePhone.trim())) throw new Error('Revisa el teléfono del negocio.')
   const current = await getSettings()
-  await db.settings.put({ ...settings, id: 'main', creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, macros: current.macros })
+  await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, macros: current.macros })
   const { pushStoreSettings } = await import('./cloudPull')
   void pushStoreSettings()
 }

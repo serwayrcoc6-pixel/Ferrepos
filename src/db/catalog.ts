@@ -2,6 +2,7 @@ import { db } from './database'
 import { assertPermission } from '../lib/access'
 import { roundMoney } from '../lib/money'
 import type { Category, Product, Warehouse } from '../types'
+import { toStoredImage, type StoredImage } from '../lib/storedImage'
 
 export async function ensureCatalog(): Promise<void> {
   const now = Date.now()
@@ -124,7 +125,7 @@ export async function setWarehouseQty(productId: number, warehouseName: string, 
   await applyWarehouseDelta(productId, warehouseName, roundMoney(qty - current))
 }
 
-export async function saveCategory(name: string, id?: number, image?: { value?: Blob }): Promise<number> {
+export async function saveCategory(name: string, id?: number, image?: { value?: StoredImage }): Promise<number> {
   assertPermission(id ? 'categoryEdit' : 'categoryCreate')
   const clean = name.trim()
   if (!clean) throw new Error('El nombre de la categoría es obligatorio.')
@@ -133,19 +134,19 @@ export async function saveCategory(name: string, id?: number, image?: { value?: 
   if (id) {
     const current = await db.categories.get(id)
     if (!current) throw new Error('La categoría ya no existe.')
-    await db.categories.update(id, { name: clean, ...(image ? { image: image.value } : {}), updatedAt: Date.now() })
+    await db.categories.update(id, { name: clean, ...(image ? { image: await toStoredImage(image.value) } : {}), updatedAt: Date.now() })
     const products = await db.products.where('category').equals(current.name).toArray()
     for (const product of products) {
       if (product.id) await db.products.update(product.id, { category: clean, updatedAt: Date.now(), syncStatus: 'pending' })
     }
     return id
   }
-  return db.categories.add({ name: clean, image: image?.value, updatedAt: Date.now() })
+  return db.categories.add({ name: clean, image: await toStoredImage(image?.value), updatedAt: Date.now() })
 }
 
-export async function setCategoryImage(id: number, image?: Blob): Promise<void> {
+export async function setCategoryImage(id: number, image?: StoredImage): Promise<void> {
   assertPermission('categoryEdit')
-  await db.categories.update(id, { image, updatedAt: Date.now() })
+  await db.categories.update(id, { image: await toStoredImage(image), updatedAt: Date.now() })
 }
 
 export async function deleteCategory(id: number): Promise<void> {

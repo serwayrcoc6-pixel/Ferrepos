@@ -1,6 +1,7 @@
 import { useObjectUrl } from '../hooks/useObjectUrl'
+import type { StoredImage } from '../lib/storedImage'
 
-export function StoreLogo({ logo, name, className = 'h-10 w-10', fallback = false }: { logo?: Blob; name: string; className?: string; fallback?: boolean }) {
+export function StoreLogo({ logo, name, className = 'h-10 w-10', fallback = false }: { logo?: StoredImage; name: string; className?: string; fallback?: boolean }) {
   const url = useObjectUrl(logo)
   if (url) return <img src={url} alt={name} className={`${className} rounded-xl object-cover`} />
   if (!fallback) return null

@@ -1,8 +1,9 @@
 import { Package } from 'lucide-react'
 import { useObjectUrl } from '../hooks/useObjectUrl'
+import type { StoredImage } from '../lib/storedImage'
 
 interface ProductThumbProps {
-  photo?: Blob
+  photo?: StoredImage
   name: string
   className?: string
 }

@@ -1,12 +1,14 @@
 import { ensureCatalog } from './catalog'
 import { db, DEFAULT_SETTINGS } from './database'
+import { migrateStoredImages } from './storedImages'
+import { toStoredImage } from '../lib/storedImage'
 
 export const SEED_FLAG = 'seeded-v1'
 export const PRODUCTION_FLAG = 'production-mode'
 
 async function ensureBusinessDefaults(): Promise<void> {
   const settings = await db.settings.get('main')
-  await db.settings.put({ ...DEFAULT_SETTINGS, ...settings, id: 'main' })
+  await db.settings.put({ ...DEFAULT_SETTINGS, ...settings, logo: await toStoredImage(settings?.logo), id: 'main' })
 
   const admins = await db.users.where('role').equals('admin').toArray()
   if (admins.length && !admins.some((user) => user.primaryAdmin)) {
@@ -63,6 +65,7 @@ export function ensureSeedData(): Promise<void> {
 
 async function seedDatabase(): Promise<void> {
   const now = Date.now()
+  await migrateStoredImages()
   const settings = await db.settings.get('main')
   if (!settings) await db.settings.put(DEFAULT_SETTINGS)
   if (!(await db.meta.get(SEED_FLAG))) await db.meta.put({ key: SEED_FLAG, value: String(now) })

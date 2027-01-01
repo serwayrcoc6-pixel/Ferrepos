@@ -1,5 +1,6 @@
 import { Copy, RotateCcw } from 'lucide-react'
 import { compressLogo } from '../lib/image'
+import { toStoredImage } from '../lib/storedImage'
 import { PDF_FONTS, PDF_KINDS, PDF_TEMPLATES, pdfDesign, sampleFor, templateSecondary } from '../lib/premiumPdf'
 import { DEFAULT_PDF, type AppSettings, type PdfDesign, type PdfFont, type PdfKind } from '../types'
 import { PdfActions } from './PdfActions'
@@ -40,7 +41,7 @@ export function PdfDesigner({ settings, kind, onKind, onChange, onError }: {
   async function handleLogo(file?: File) {
     if (!file) return
     try {
-      onChange({ logo: (await compressLogo(file)).blob })
+      onChange({ logo: await toStoredImage((await compressLogo(file)).blob) })
     } catch (err) {
       onError(err instanceof Error ? err.message : 'No se pudo cargar el logotipo.')
     }

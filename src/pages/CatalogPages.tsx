@@ -6,6 +6,7 @@ import { db, getSettings } from '../db/database'
 import { deleteCategory, saveCategory, saveWarehouse, setCategoryImage, transferStock } from '../db/catalog'
 import { CategoryIcon } from '../components/CategoryIcon'
 import { compressProductPhoto } from '../lib/image'
+import { toStoredImage, type StoredImage } from '../lib/storedImage'
 import { formatMoney, roundMoney } from '../lib/money'
 import { productStatus } from '../db/operations'
 import { InventoryFinance } from '../components/InventoryFinance'
@@ -192,7 +193,7 @@ export function CategoriesPage() {
   const [name, setName] = useState('')
   const [editingId, setEditingId] = useState<number | null>(null)
   const [error, setError] = useState('')
-  const [image, setImage] = useState<Blob | undefined>()
+  const [image, setImage] = useState<StoredImage | undefined>()
   const [imageChanged, setImageChanged] = useState(false)
   const [busy, setBusy] = useState(false)
   const paged = useShowMore(categories ?? [], 12)
@@ -209,7 +210,7 @@ export function CategoriesPage() {
     setError('')
     setBusy(true)
     try {
-      setImage((await compressProductPhoto(file)).blob)
+      setImage(await toStoredImage((await compressProductPhoto(file)).blob))
       setImageChanged(true)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar la imagen.')
@@ -231,7 +232,7 @@ export function CategoriesPage() {
   async function handleImage(id: number, file?: File) {
     setError('')
     try {
-      await setCategoryImage(id, file ? (await compressProductPhoto(file)).blob : undefined)
+      await setCategoryImage(id, file ? await toStoredImage((await compressProductPhoto(file)).blob) : undefined)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar la imagen.')
     }

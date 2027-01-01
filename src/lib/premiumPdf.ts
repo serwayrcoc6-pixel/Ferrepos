@@ -12,6 +12,7 @@ import { pointsValidity } from './tax'
 import { freightSummary, systemWeightUnit } from './logistics'
 import { downPaymentLabel } from './credit'
 import { purchaseMethodLabel, purchasePaymentLines } from './purchasePayments'
+import { storedImageToBlob, type StoredImage } from './storedImage'
 
 type Rgb = [number, number, number]
 
@@ -100,7 +101,8 @@ function clean(value: string): string {
     .replace(/[^\x20-\x7e\u00a1-\u00ff€]/g, '')
 }
 
-async function logoImage(blob?: Blob): Promise<{ data: string; ratio: number } | null> {
+async function logoImage(image?: StoredImage): Promise<{ data: string; ratio: number } | null> {
+  const blob = await storedImageToBlob(image)
   if (!blob) return null
   try {
     const bitmap = await createImageBitmap(blob)

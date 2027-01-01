@@ -6,6 +6,7 @@ import { db, DEFAULT_SETTINGS, getSettings } from './database'
 import { ensureLocalNegocio, getNegocioId, resolveRemoteNegocio, setNegocioId } from '../lib/negocio'
 import { extraDataOf } from './cloudColumns'
 import { writeCloudRow } from './cloudWrite'
+import { storedImageToBlob, toStoredImage, type StoredImage } from '../lib/storedImage'
 
 type Row = Record<string, unknown>
 
@@ -71,23 +72,24 @@ async function fetchTable(table: string): Promise<Row[]> {
   return rows
 }
 
-async function downloadStorageBlob(path: string): Promise<Blob | undefined> {
+async function downloadStorageImage(path: string): Promise<string | undefined> {
   const supabase = getSupabase()
   if (!supabase || !path) return undefined
   const { data, error } = await supabase.storage.from('product-photos').download(path)
   if (error || !data) return undefined
-  return data
+  return toStoredImage(data)
 }
 
-export async function uploadStoreLogo(logo?: Blob): Promise<string | null> {
+export async function uploadStoreLogo(logo?: StoredImage): Promise<string | null> {
   const supabase = getSupabase()
-  if (!supabase || !logo) return null
+  const blob = await storedImageToBlob(logo)
+  if (!supabase || !blob) return null
   const negocioId = await getNegocioId()
   if (!negocioId) return null
   const path = `${negocioId}/logo.webp`
-  const { error } = await supabase.storage.from('product-photos').upload(path, logo, {
+  const { error } = await supabase.storage.from('product-photos').upload(path, blob, {
     upsert: true,
-    contentType: logo.type || 'image/webp',
+    contentType: blob.type || 'image/webp',
   })
   if (error) throw error
   return path
@@ -132,6 +134,7 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     syncStatus: 'synced',
     passwordSalt: existing?.passwordSalt,
     passwordHash: existing?.passwordHash,
+    photo: await toStoredImage(existing?.photo),
   }
   if (existing?.id) {
     await db.users.put({ ...record, id: existing.id })
@@ -217,7 +220,7 @@ export async function pullCloudData(): Promise<number> {
     const byId = localId ? await db.products.get(localId) : undefined
     const target = existing ?? byId
     const photoPath = text(row.photo_path)
-    const photo = target?.photo ?? (photoPath ? await downloadStorageBlob(photoPath) : undefined)
+    const photo = (await toStoredImage(target?.photo)) ?? (photoPath ? await downloadStorageImage(photoPath) : undefined)
     if (target?.id) {
       const nextStock = await mergedStock(target.id, record.stock)
       await db.products.put({ ...record, id: target.id, photo, stock: nextStock, remoteStock: record.stock })
@@ -233,7 +236,7 @@ export async function pullCloudData(): Promise<number> {
     const name = text(row.name) || 'General'
     const existing = (localId ? await db.categories.get(localId) : undefined) ?? await db.categories.where('name').equals(name).first()
     const record: Category = { name, updatedAt: stamp(row.updated_at) }
-    if (existing?.id) await db.categories.put({ ...record, id: existing.id, image: existing.image })
+    if (existing?.id) await db.categories.put({ ...record, id: existing.id, image: await toStoredImage(existing.image) })
     else if (localId && localId > 0) await db.categories.put({ ...record, id: localId })
     else await db.categories.add(record)
     pulled += 1
@@ -588,7 +591,7 @@ export async function pullCloudData(): Promise<number> {
     const current = await db.settings.get('main')
     const extra = extraDataOf(remoteSettings)
     const logoPath = text(remoteSettings.logo_path) || text(extra.logo_path)
-    const logo = current?.logo ?? (logoPath ? await downloadStorageBlob(logoPath) : undefined)
+    const logo = (await toStoredImage(current?.logo)) ?? (logoPath ? await downloadStorageImage(logoPath) : undefined)
     const next: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...current,

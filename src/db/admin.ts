@@ -14,6 +14,7 @@ import type { CreditFrequency } from '../types'
 import { defaultQuoteUnit, priceQuoteLine } from '../lib/pricing'
 import type { FreightInfo, PaymentMethod, CreditRules, CapitalKind, AppUser, CreditTerms, DeliveryMode, CapitalMove, CreditPayment, Partner, Permission, PriceMode, Quote, SaleLine, ThemeMode, UserRole } from '../types'
 import { checkout, cleanEmail } from './operations'
+import { toStoredImage, type StoredImage } from '../lib/storedImage'
 
 const LOGIN_GUARD_KEY = 'ferrepos-login-guard'
 
@@ -397,7 +398,7 @@ export async function saveUser(input: ContactInfo & {
       const admins = await db.users.filter((user) => user.role === 'admin' && user.active).count()
       if (admins <= 1) throw new Error('Debe quedar al menos un administrador activo.')
     }
-    await db.users.put(next)
+    await db.users.put({ ...next, photo: await toStoredImage(next.photo) })
     await enqueueSync('users', input.id, 'upsert')
     return input.id
   }
@@ -557,7 +558,7 @@ export async function updateOwnProfile(input: { name: string; currentPin: string
   await db.users.update(current.id, next)
 }
 
-export async function updateOwnPreferences(input: { photo?: Blob | null; theme?: ThemeMode | null; contact?: ContactInfo; name?: string; idleLockMinutes?: IdleLockMinutes }): Promise<void> {
+export async function updateOwnPreferences(input: { photo?: StoredImage | null; theme?: ThemeMode | null; contact?: ContactInfo; name?: string; idleLockMinutes?: IdleLockMinutes }): Promise<void> {
   const actor = assertSignedIn()
   if (!actor.id) throw new Error('Tu usuario ya no existe.')
   const next: Partial<AppUser> = input.contact ? { ...cleanContact(input.contact) } : {}
@@ -565,7 +566,7 @@ export async function updateOwnPreferences(input: { photo?: Blob | null; theme?:
     if (!input.name.trim()) throw new Error('El nombre es obligatorio.')
     next.name = input.name.trim()
   }
-  if (input.photo !== undefined) next.photo = input.photo ?? undefined
+  if (input.photo !== undefined) next.photo = input.photo ? await toStoredImage(input.photo) : undefined
   if (input.theme !== undefined) next.theme = input.theme ?? undefined
   if (input.idleLockMinutes !== undefined) next.idleLockMinutes = idleLockMinutes(input.idleLockMinutes)
   await db.users.update(actor.id, next)

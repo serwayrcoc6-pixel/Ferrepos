@@ -14,7 +14,7 @@ const ICONS: [RegExp, LucideIcon][] = [
   [/jardin|agric/, Sprout],
 ]
 
-export function CategoryIcon({ name, image, className = 'h-7 w-7' }: { name: string; image?: Blob; className?: string }) {
+export function CategoryIcon({ name, image, className = 'h-7 w-7' }: { name: string; image?: import('../lib/storedImage').StoredImage; className?: string }) {
   const url = useObjectUrl(image)
   if (url) return <img src={url} alt="" className={`${className} shrink-0 rounded-lg object-cover`} />
   const folded = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()

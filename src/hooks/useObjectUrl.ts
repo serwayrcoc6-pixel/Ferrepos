@@ -1,17 +1,22 @@
 import { useEffect, useState } from 'react'
+import { imageSrc, type StoredImage } from '../lib/storedImage'
 
-export function useObjectUrl(blob?: Blob | null): string | null {
-  const [url, setUrl] = useState<string | null>(null)
+export function useObjectUrl(image?: StoredImage | null): string | null {
+  const [url, setUrl] = useState<string | null>(() => imageSrc(image) ?? (typeof image === 'string' ? image : null))
 
   useEffect(() => {
-    if (!blob) {
+    if (!image) {
       setUrl(null)
       return
     }
-    const next = URL.createObjectURL(blob)
+    if (typeof image === 'string') {
+      setUrl(image)
+      return
+    }
+    const next = URL.createObjectURL(image)
     setUrl(next)
     return () => URL.revokeObjectURL(next)
-  }, [blob])
+  }, [image])
 
   return url
 }

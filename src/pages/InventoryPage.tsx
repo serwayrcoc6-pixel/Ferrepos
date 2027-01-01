@@ -23,6 +23,7 @@ import { downloadInventoryTemplate, exportInventory, parseInventoryFile } from '
 import { sizeGroups } from '../lib/sizes'
 import { convertWeight, formatKg, measureUnits, systemWeightUnit, unitKg, weightInput, weightLabel, weightShort } from '../lib/logistics'
 import { compressProductPhoto, formatBytes } from '../lib/image'
+import { storedImageBytes, toStoredImage } from '../lib/storedImage'
 import { formatMoney, parseMoney, roundMoney } from '../lib/money'
 import { baseUnit, UNIT_LABELS, UNIT_PRICE_LABELS, type MeasureUnit, type Product, type StockMoveType } from '../types'
 
@@ -117,7 +118,7 @@ export function InventoryPage() {
   const [editing, setEditing] = useState<Product | null>(null)
   const [creating, setCreating] = useState(false)
   const [form, setForm] = useState<FormState>(EMPTY_FORM)
-  const [photo, setPhoto] = useState<Blob | undefined>()
+  const [photo, setPhoto] = useState<import('../lib/storedImage').StoredImage | undefined>()
   const [photoInfo, setPhotoInfo] = useState('')
   const [clearPhoto, setClearPhoto] = useState(false)
   const [error, setError] = useState('')
@@ -261,7 +262,7 @@ export function InventoryPage() {
       weight: productWeight(product),
     })
     setPhoto(product.photo)
-    setPhotoInfo(product.photo ? formatBytes(product.photo.size) : '')
+    setPhotoInfo(product.photo ? formatBytes(storedImageBytes(product.photo)) : '')
     setClearPhoto(false)
     setError('')
   }
@@ -277,7 +278,7 @@ export function InventoryPage() {
     setError('')
     try {
       const compressed = await compressProductPhoto(file)
-      setPhoto(compressed.blob)
+      setPhoto(await toStoredImage(compressed.blob))
       setClearPhoto(false)
       setPhotoInfo(`${compressed.type} · ${formatBytes(compressed.bytes)} · máx. 400×400`)
     } catch (err) {

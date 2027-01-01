@@ -4,6 +4,7 @@ import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser, CreditAccount, Product, Sale } from '../types'
 import { writeCloudRow } from './cloudWrite'
+import { storedImageToBlob } from '../lib/storedImage'
 
 export interface SyncResult {
   ok: boolean
@@ -144,12 +145,13 @@ async function upsertWithExtras(table: string, base: Record<string, unknown>, ex
 
 async function uploadProductPhoto(product: Product): Promise<string | null> {
   const supabase = getSupabase()
-  if (!supabase || !product.photo || !product.id) return null
+  const photo = await storedImageToBlob(product.photo)
+  if (!supabase || !photo || !product.id) return null
   const negocioId = await getNegocioId()
   const path = `${negocioId || 'local'}/products/${product.barcode || product.id}.webp`
-  const { error } = await supabase.storage.from('product-photos').upload(path, product.photo, {
+  const { error } = await supabase.storage.from('product-photos').upload(path, photo, {
     upsert: true,
-    contentType: product.photo.type || 'image/webp',
+    contentType: photo.type || 'image/webp',
   })
   if (error) throw error
   return path

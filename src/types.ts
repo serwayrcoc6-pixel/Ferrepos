@@ -1,3 +1,4 @@
+export type StoredImage = string | Blob
 export type PaymentMethod = 'cash' | 'card' | 'transfer' | 'credit' | 'cod'
 export type DiscountMode = 'amount' | 'percent'
 export type SyncStatus = 'pending' | 'synced' | 'error'
@@ -334,7 +335,7 @@ export interface Product {
   warrantyDays?: number
   weight?: number
   weightUnit?: WeightUnit
-  photo?: Blob
+  photo?: StoredImage
   createdAt: number
   updatedAt: number
   syncStatus: SyncStatus
@@ -675,7 +676,7 @@ export interface Supplier {
 export interface Category {
   id?: number
   name: string
-  image?: Blob
+  image?: StoredImage
   updatedAt: number
 }
 
@@ -815,7 +816,7 @@ export interface AppUser {
   roleId?: number
   roleName?: string
   primaryAdmin?: boolean
-  photo?: Blob
+  photo?: StoredImage
   theme?: ThemeMode
   phone?: string
   address?: string
@@ -867,7 +868,7 @@ export interface Campaign {
   showLogo: boolean
   title: string
   body: string
-  image?: Blob
+  image?: StoredImage
   couponCode?: string
   discountMode: DiscountMode
   discountValue: number
@@ -1056,7 +1057,7 @@ export interface AppSettings {
   taxRate: number
   taxMode: TaxMode
   palette: PaletteId
-  logo?: Blob
+  logo?: StoredImage
   loyaltySpendStep: number
   loyaltyPointsPerStep: number
   loyaltyPointValue: number
