@@ -20,7 +20,7 @@ function canQuickLogin(user: AppUser): boolean {
 }
 
 export function LoginPage() {
-  const { loginQuickPin, createAdmin, loginPasswordPin, completePasswordChange, enterUser } = useSession()
+  const { login: loginPin, loginUser, loginQuickPin, createAdmin, loginPasswordPin, completePasswordChange, enterUser } = useSession()
   const settings = useLiveQuery(() => getSettings())
   const users = useLiveQuery(async () => {
     const list = await db.users.filter(canQuickLogin).toArray()
@@ -37,6 +37,7 @@ export function LoginPage() {
   const [form, setForm] = useState({ name: '', username: '', phone: '', email: '', password: '', confirmPassword: '', pin: '', confirm: '' })
   const [login, setLogin] = useState({ login: '', password: '', pin: '' })
   const [pending, setPending] = useState<AppUser | null>(null)
+  const [picked, setPicked] = useState<AppUser | null>(null)
   const [nextPassword, setNextPassword] = useState({ password: '', confirm: '' })
   const [recoverChallenge, setRecoverChallenge] = useState<MailChallenge | null>(null)
   const [recoverForm, setRecoverForm] = useState({ code: '', password: '', confirm: '' })
@@ -73,7 +74,10 @@ export function LoginPage() {
   }
 
   async function submitQuickPin() {
-    await run(() => loginQuickPin(pin))
+    await run(async () => {
+      if (picked?.id) await loginUser(picked.id, pin)
+      else await loginQuickPin(pin)
+    })
   }
 
   async function handleCreate(event: FormEvent) {
@@ -92,6 +96,18 @@ export function LoginPage() {
   async function handleLogin(event: FormEvent) {
     event.preventDefault()
     await run(async () => {
+      if (!login.password.trim()) {
+        const local = await db.users.filter((user) => {
+          const value = login.login.trim().toLowerCase()
+          return user.username === value || (user.email ?? '').toLowerCase() === value
+        }).first()
+        if (!local?.deviceReady || local.debeCambiarPassword) {
+          throw new Error('En un dispositivo nuevo escribe también la contraseña.')
+        }
+        await loginPin(login.login.trim(), login.pin)
+        setLogin((current) => ({ ...current, password: '', pin: '' }))
+        return
+      }
       const user = await loginPasswordPin({ ...login, login: login.login.trim(), password: login.password.trim() })
       setLogin((current) => ({ ...current, password: '', pin: '' }))
       if (user.debeCambiarPassword) {
@@ -184,16 +200,33 @@ export function LoginPage() {
                   Crear Cuenta de Administrador
                 </button>
               ) : (
-                <button type="button" onClick={() => { setPin(''); setError(''); setView('quick') }} className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 py-3 text-sm font-semibold">
+                <button type="button" onClick={() => { setPicked(null); setPin(''); setError(''); setView('quick') }} className="flex items-center justify-center gap-2 rounded-2xl bg-white/10 py-3 text-sm font-semibold">
                   <KeyRound className="h-4 w-4" />
                   Acceso rápido por PIN
                 </button>
               )}
+              {!onboarding && (users?.length ?? 0) > 0 ? (
+                <div className="grid gap-2">
+                  <p className="text-sm text-slate-400">O toca tu perfil y escribe el PIN.</p>
+                  {users?.map((user) => (
+                    <button
+                      key={user.id}
+                      type="button"
+                      onClick={() => { setPicked(user); setPin(''); setError(''); setView('pin') }}
+                      className="rounded-2xl bg-white/5 px-3 py-3 text-left"
+                    >
+                      <span className="block font-medium">{user.name}</span>
+                      <span className="text-xs text-slate-400">{user.username}{user.email ? ` · ${user.email}` : ''}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
           {view === 'pin' || view === 'quick' ? (
             <div className="mt-5 grid gap-4">
+              {picked ? <p className="text-sm text-slate-300">PIN de {picked.name}</p> : null}
               <PinPad
                 value={pin}
                 onChange={setPin}
@@ -203,7 +236,7 @@ export function LoginPage() {
                 submitLabel={busy ? 'Entrando…' : 'Entrar'}
               />
               {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
-              <button type="button" onClick={() => setView('welcome')} className="text-sm text-slate-400">Volver</button>
+              <button type="button" onClick={() => { setPicked(null); setError(''); setView('welcome') }} className="text-sm text-slate-400">Volver</button>
             </div>
           ) : null}
 
@@ -211,11 +244,11 @@ export function LoginPage() {
             <form onSubmit={(event) => void handleLogin(event)} className="mt-5 grid gap-3">
               <p className="text-sm text-slate-400">
                 {isSupabaseConfigured()
-                  ? 'Escribe tu correo o usuario, tu contraseña y tu PIN de 4 o 6 dígitos.'
+                  ? 'En un dispositivo nuevo escribe correo o usuario, contraseña y PIN. Si esta cuenta ya quedó vinculada aquí, puedes entrar con correo o usuario y el PIN.'
                   : 'Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para entrar desde otro dispositivo. En este equipo también puedes usar la cuenta local.'}
               </p>
               <input value={login.login} onChange={(event) => setLogin((current) => ({ ...current, login: event.target.value }))} className="field" placeholder="Correo electrónico o usuario" autoComplete="username" />
-              <input value={login.password} onChange={(event) => setLogin((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Contraseña" type="password" autoComplete="current-password" />
+              <input value={login.password} onChange={(event) => setLogin((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Contraseña (opcional si ya entraste en este dispositivo)" type="password" autoComplete="current-password" />
               <input value={login.pin} onChange={(event) => setLogin((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder="PIN de 4 o 6 dígitos" inputMode="numeric" autoComplete="one-time-code" />
               {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
               {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
@@ -223,7 +256,7 @@ export function LoginPage() {
                 {busy ? 'Entrando…' : 'Entrar / Siguiente'}
               </button>
               <button type="button" onClick={() => { setError(''); setNotice(''); setView('recover') }} className="text-sm text-cyan-200">Olvidé mi contraseña</button>
-              <button type="button" onClick={() => setView('welcome')} className="text-sm text-slate-400">Volver</button>
+              <button type="button" onClick={() => { setError(''); setNotice(''); setView('welcome') }} className="text-sm text-slate-400">Volver</button>
             </form>
           ) : null}
 

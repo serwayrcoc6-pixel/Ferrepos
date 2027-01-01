@@ -27,6 +27,7 @@ const EMPTY = {
   email: '',
   address: '',
   emailNotifications: false,
+  mustChangePassword: true,
   extraRoleIds: [] as number[],
   role: 'employee' as UserRole,
   roleId: '',
@@ -99,6 +100,7 @@ export function UsersPage() {
       email: user.email ?? '',
       address: user.address ?? '',
       emailNotifications: Boolean(user.emailNotifications),
+      mustChangePassword: Boolean(user.debeCambiarPassword),
       extraRoleIds: [...(user.extraRoleIds ?? [])],
       role: user.role,
       roleId: user.roleId ? String(user.roleId) : '',
@@ -128,6 +130,7 @@ export function UsersPage() {
         username: form.username,
         pin: form.pin,
         password: form.password,
+        mustChangePassword: form.mustChangePassword,
         phone: form.phone,
         email: form.email,
         address: form.address,
@@ -149,7 +152,7 @@ export function UsersPage() {
         const created = await db.users.where('username').equals(form.username.trim().toLowerCase()).first()
         if (created) startEdit(created)
         else startCreate()
-        setNotice(`Empleado creado. Contraseña temporal: ${createdPassword}. PIN: ${createdPin}. Cópialos o envíalos a ${createdEmail}.`)
+        setNotice(`Empleado creado. Contraseña${form.mustChangePassword ? ' temporal' : ''}: ${createdPassword}. PIN: ${createdPin}. Cópialos o envíalos a ${createdEmail}.`)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar el usuario.')
@@ -297,12 +300,12 @@ export function UsersPage() {
             <input disabled={locked} type="email" value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} className="field" placeholder="Correo electrónico" />
             <input disabled={locked || Boolean(editing)} readOnly={Boolean(editing)} value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} className="field" placeholder="Nombre de usuario" />
             {editing ? <p className="text-xs text-slate-500">El nombre de usuario queda fijo después de crear la cuenta.</p> : null}
-            {!editing ? (
+            {!editing || (!editing.primaryAdmin && editing.id !== primaryId) ? (
               <div className="grid gap-2 rounded-2xl bg-white/5 p-3">
-                <p className="text-sm font-medium">Contraseña temporal generada</p>
-                <input disabled={locked} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Contraseña temporal" />
+                <p className="text-sm font-medium">{editing ? 'Contraseña' : 'Contraseña inicial'}</p>
+                <input disabled={locked} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder={editing ? 'Nueva contraseña (opcional)' : 'Escribe o genera una contraseña'} autoComplete="new-password" />
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" disabled={locked} onClick={() => setForm((current) => ({ ...current, password: generateTempPassword() }))} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">Generar contraseña</button>
+                  <button type="button" disabled={locked} onClick={() => setForm((current) => ({ ...current, password: generateTempPassword(), mustChangePassword: true }))} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">Generar</button>
                   <button type="button" disabled={locked || !form.password} onClick={() => void copyPassword(form.password)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
                   <a
                     href={form.email && form.password ? `mailto:${encodeURIComponent(form.email)}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña temporal: ${form.password}\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`)}` : undefined}
@@ -311,6 +314,10 @@ export function UsersPage() {
                     Enviar por correo
                   </a>
                 </div>
+                <label className="flex items-center gap-2 text-sm text-slate-300">
+                  <input disabled={locked} type="checkbox" checked={form.mustChangePassword} onChange={(event) => setForm((current) => ({ ...current, mustChangePassword: event.target.checked }))} />
+                  Pedir cambiar contraseña al entrar por primera vez
+                </label>
               </div>
             ) : null}
             {editing ? (

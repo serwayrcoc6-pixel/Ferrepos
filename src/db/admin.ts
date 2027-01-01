@@ -70,7 +70,7 @@ export async function loginWithPin(username: string, pin: string): Promise<AppUs
     const seconds = Math.max(1, Math.ceil((guard.lockedUntil - Date.now()) / 1000))
     throw new Error(`Demasiados intentos. Espera ${seconds} segundos.`)
   }
-  const user = await db.users.where('username').equals(username.trim().toLowerCase()).first()
+  const user = await findLocalUserByLogin(username)
   if (!user || !user.active || user.needsLocalPin || !user.pinHash || user.debeCambiarPassword || user.deviceReady === false) {
     const failures = guard.failures + 1
     writeLoginGuard(failures, failures >= 5 ? Date.now() + Math.min(60_000, 5_000 * (failures - 4)) : 0)
@@ -368,6 +368,7 @@ export async function saveUser(input: ContactInfo & {
   username: string
   pin?: string
   password?: string
+  mustChangePassword?: boolean
   role: UserRole
   roleId?: number
   permissions: Permission[]
@@ -380,7 +381,7 @@ export async function saveUser(input: ContactInfo & {
   const username = input.id ? '' : input.username.trim().toLowerCase()
   if (!name || (!input.id && !username)) throw new Error('Nombre y usuario son obligatorios.')
   if (!input.id && !cleanEmail(input.email)) throw new Error('El correo electrónico es obligatorio.')
-  if (!input.id && !input.password?.trim()) throw new Error('Genera una contraseña temporal para el usuario.')
+  if (!input.id && !input.password?.trim()) throw new Error('Escribe o genera una contraseña para el usuario.')
   if (!input.id) {
     const duplicate = await db.users.where('username').equals(username).first()
     if (duplicate) throw new Error('Ese usuario ya existe.')
@@ -431,13 +432,24 @@ export async function saveUser(input: ContactInfo & {
       next.pinLength = pin.length === 6 ? 6 : 4
       next.accessPin = pin
     }
+    if (input.password?.trim()) {
+      const password = cleanPassword(input.password)
+      next.passwordSalt = newSalt()
+      next.passwordHash = await hashPin(password, next.passwordSalt)
+      next.tempPassword = input.mustChangePassword === false ? undefined : password
+      next.debeCambiarPassword = input.mustChangePassword !== false
+      next.deviceReady = input.mustChangePassword === false ? next.deviceReady : false
+    }
     if (current.role === 'admin' && (input.role !== 'admin' || !input.active)) {
       const admins = await db.users.filter((user) => user.role === 'admin' && user.active).count()
       if (admins <= 1) throw new Error('Debe quedar al menos un administrador activo.')
     }
     await db.users.put({ ...next, photo: await toStoredImage(next.photo) })
     try {
-      await pushUserCredentialsNow(input.id, { pin: input.pin?.trim() || current.accessPin })
+      await pushUserCredentialsNow(input.id, {
+        pin: input.pin?.trim() || current.accessPin,
+        password: input.password?.trim() || undefined,
+      })
     } catch (error) {
       await enqueueSync('users', input.id, 'upsert')
       throw error
@@ -469,8 +481,8 @@ export async function saveUser(input: ContactInfo & {
     accessPin: pin,
     passwordSalt,
     passwordHash: await hashPin(password, passwordSalt),
-    tempPassword: password,
-    debeCambiarPassword: true,
+    tempPassword: input.mustChangePassword === false ? undefined : password,
+    debeCambiarPassword: input.mustChangePassword !== false,
     deviceReady: false,
     negocioId,
     pendienteSincronizar: true,
@@ -605,16 +617,10 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
 export async function completePasswordChange(userId: number, password: string, confirm: string): Promise<AppUser> {
   const user = await db.users.get(userId)
   if (!user?.id) throw new Error('Tu usuario ya no existe.')
+  const savedId = user.id
   const clean = cleanPassword(password, confirm)
-  if (isSupabaseConfigured() && (navigator.onLine || Boolean(window.ferreposDesktop))) {
-    try {
-      await updateCloudPassword(clean)
-    } catch {
-      // Si la nube todavía tiene la clave anterior, la nueva queda guardada en este dispositivo.
-    }
-  }
   const passwordSalt = newSalt()
-  const current = await db.users.get(user.id)
+  const current = await db.users.get(savedId)
   if (!current) throw new Error('Tu usuario ya no existe.')
   await db.users.put({
     ...current,
@@ -624,12 +630,42 @@ export async function completePasswordChange(userId: number, password: string, c
     debeCambiarPassword: false,
     deviceReady: true,
     syncStatus: 'pending',
+    pendienteSincronizar: true,
   })
-  await enqueueSync('users', user.id, 'upsert')
-  await pushUserCredentialsNow(user.id, { password: clean, pin: current.accessPin })
-  const { updateEmployeeTicketPassword } = await import('../lib/employeeCloud')
-  updateEmployeeTicketPassword(clean)
-  const next = await db.users.get(user.id)
+  if (isSupabaseConfigured() && (navigator.onLine || Boolean(window.ferreposDesktop))) {
+    const cloudSave = (async () => {
+      const { readEmployeeTicket, updateEmployeeTicketPassword } = await import('../lib/employeeCloud')
+      const ticket = readEmployeeTicket()
+      if (ticket) {
+        const { changeOwnEmployeePassword } = await import('../lib/cloudAuth')
+        const remote = await changeOwnEmployeePassword({
+          identifier: ticket.identifier,
+          password: ticket.password,
+          pin: ticket.pin,
+          newPassword: clean,
+        })
+        const remoteHash = typeof remote.password_hash === 'string' ? remote.password_hash : ''
+        await db.users.update(savedId, {
+          ...(remoteHash ? { passwordHash: remoteHash, passwordSalt: 'bcrypt' } : {}),
+          syncStatus: 'synced',
+          pendienteSincronizar: false,
+        })
+        updateEmployeeTicketPassword(clean)
+      } else {
+        await pushUserCredentialsNow(savedId, { password: clean, pin: current.accessPin })
+      }
+      void updateCloudPassword(clean).catch(() => undefined)
+    })()
+    const retryCloud = () => {
+      void enqueueSync('users', savedId, 'upsert')
+    }
+    await Promise.race([
+      cloudSave.catch(retryCloud),
+      new Promise((resolve) => setTimeout(resolve, 900)),
+    ])
+    void cloudSave.catch(retryCloud)
+  }
+  const next = await db.users.get(savedId)
   if (!next) throw new Error('No se pudo guardar la nueva contraseña.')
   return next
 }
