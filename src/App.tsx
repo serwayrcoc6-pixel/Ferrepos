@@ -7,7 +7,7 @@ import { RequirePermission } from './components/RequirePermission'
 import { SessionProvider, useSession } from './context/SessionContext'
 import { getSettings } from './db/database'
 import { runScheduledBackup } from './db/backup'
-import { ensureSeedData } from './db/seed'
+import { ensureLocalReady, ensureSeedData } from './db/seed'
 import { resumeInterruptedReset } from './db/systemReset'
 import { applyPalette } from './lib/palette'
 import { BackupsPage } from './pages/BackupsPage'
@@ -141,12 +141,13 @@ export default function App() {
 
   useEffect(() => {
     resumeInterruptedReset()
-      .then(() => ensureSeedData())
+      .then(() => ensureLocalReady())
       .then(async () => {
         const settings = await getSettings()
         applyPalette(settings.palette, settings.lightPalette)
-        void runScheduledBackup()
         setReady(true)
+        void ensureSeedData()
+        void runScheduledBackup()
       })
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : 'No se pudo abrir la base local.')
@@ -161,10 +162,20 @@ export default function App() {
     const onOnline = () => {
       void runScheduledBackup()
     }
+    const flushClose = () => {
+      void import('./db/sync').then(({ flushPendingSync }) => flushPendingSync())
+    }
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flushClose()
+    }
     window.addEventListener('online', onOnline)
+    window.addEventListener('pagehide', flushClose)
+    document.addEventListener('visibilitychange', onHide)
     return () => {
       window.clearInterval(timer)
       window.removeEventListener('online', onOnline)
+      window.removeEventListener('pagehide', flushClose)
+      document.removeEventListener('visibilitychange', onHide)
     }
   }, [ready])
 

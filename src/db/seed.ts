@@ -57,6 +57,17 @@ async function upgradeExistingCatalog(): Promise<void> {
 }
 
 let seedPromise: Promise<void> | null = null
+let readyPromise: Promise<void> | null = null
+
+export function ensureLocalReady(): Promise<void> {
+  if (!readyPromise) {
+    readyPromise = (async () => {
+      const settings = await db.settings.get('main')
+      if (!settings) await db.settings.put(DEFAULT_SETTINGS)
+    })()
+  }
+  return readyPromise
+}
 
 export function ensureSeedData(): Promise<void> {
   if (!seedPromise) seedPromise = seedDatabase()
@@ -65,9 +76,8 @@ export function ensureSeedData(): Promise<void> {
 
 async function seedDatabase(): Promise<void> {
   const now = Date.now()
+  await ensureLocalReady()
   await migrateStoredImages()
-  const settings = await db.settings.get('main')
-  if (!settings) await db.settings.put(DEFAULT_SETTINGS)
   if (!(await db.meta.get(SEED_FLAG))) await db.meta.put({ key: SEED_FLAG, value: String(now) })
   if (!(await db.meta.get(PRODUCTION_FLAG))) await db.meta.put({ key: PRODUCTION_FLAG, value: String(now) })
   await upgradeExistingCatalog()

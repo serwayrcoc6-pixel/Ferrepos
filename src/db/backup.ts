@@ -124,7 +124,16 @@ export async function saveContinuousBackup(reason?: string): Promise<BackupRecor
   const id = await db.backups.put(previous[0]?.id ? { ...record, id: previous[0].id } : record)
   const extra = previous.slice(1).map((item) => item.id!)
   if (extra.length) await db.backups.bulkDelete(extra)
+  void writeDesktopAutoBackup(payload)
   return { ...record, id }
+}
+
+async function writeDesktopAutoBackup(payload: string): Promise<void> {
+  try {
+    await window.ferreposDesktop?.saveAutoBackup?.(payload)
+  } catch {
+    // El respaldo de IndexedDB ya quedó guardado aunque falle el archivo de Documentos.
+  }
 }
 
 let backupRun: Promise<void> | null = null
@@ -139,7 +148,8 @@ export async function runScheduledBackup(): Promise<void> {
     const unitMs = settings.backupUnit === 'days' ? 86_400_000 : 3_600_000
     const last = Number((await db.meta.get('last-backup-at'))?.value || 0)
     if (Date.now() - last < every * unitMs) return
-    await saveLocalBackup(true)
+    const saved = await saveLocalBackup(true)
+    void writeDesktopAutoBackup(saved.payload)
   })().finally(() => {
     backupRun = null
   })

@@ -7,6 +7,7 @@ import { currencyLocale, dualCurrencyOn, toSecondary, saleSecondary } from './cu
 import { formatDate, formatDateTime } from './dates'
 import { formatMoney } from './money'
 import { creditTermsLabel } from './credit'
+import { ticketDay } from './creditTicket'
 import { quoteCode, quoteDeliveryLabel, visibleQuoteNote } from './quoteShare'
 import { pointsValidity } from './tax'
 import { freightSummary, systemWeightUnit } from './logistics'
@@ -433,8 +434,10 @@ export function saleDocument(sale: Sale, settings: AppSettings): PremiumDocument
     const cash = (n: number) => formatMoney(n, settings.locale, settings.currency)
     if (plan.downPayment) footerNotes.push(downPaymentLabel(sale, cash))
     footerNotes.push(`Crédito: ${creditTermsLabel(plan)} · Total a pagar ${cash(plan.total)}`)
-    for (const item of plan.schedule.slice(0, 6)) footerNotes.push(`Cuota ${item.number}/${plan.installments}: ${formatDate(item.dueAt, settings.locale)} · ${cash(item.amount)}`)
-    if (plan.schedule.length > 6) footerNotes.push(`Última cuota: ${formatDate(plan.schedule[plan.schedule.length - 1].dueAt, settings.locale)}`)
+    const first = plan.schedule[0]
+    const last = plan.schedule[plan.schedule.length - 1]
+    if (first) footerNotes.push(`Próximo pago: ${first.number}.ª cuota ${ticketDay(first.dueAt)} · ${cash(first.amount)}`)
+    footerNotes.push(`Quedan ${plan.installments} de ${plan.installments} cuotas (Finaliza: ${last ? ticketDay(last.dueAt) : ''})`)
   }
   if (settings.modules.loyalty && sale.customerId && sale.pointsBalance != null) {
     const validity = sale.pointsBalance > 0 ? pointsValidity(sale.pointsValidDays, sale.pointsExpireAt, settings.locale) : ''

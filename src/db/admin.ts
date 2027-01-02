@@ -530,6 +530,37 @@ export async function saveUser(input: ContactInfo & {
   return id
 }
 
+async function refreshCloudLoginInBackground(login: string, password: string, pin: string): Promise<void> {
+  if (!navigator.onLine && !window.ferreposDesktop) return
+  try {
+    let email = ''
+    let profile: Record<string, unknown> | undefined
+    try {
+      email = await signInCloud(login, password)
+      profile = await fetchLoginProfile(email, login)
+    } catch {
+      profile = await connectEmployeeCloud(login, password, pin)
+      email = (typeof profile.email === 'string' && profile.email) || login
+    }
+    try {
+      await claimSyncMembership()
+    } catch {
+      // El perfil local ya permitió entrar; la membresía se reintenta en la siguiente sincronización.
+    }
+    if (!profile) profile = await fetchLoginProfile(email, login)
+    if (profile) await upsertCloudUser(profile)
+    const remoteNegocio = (typeof profile?.negocio_id === 'string' && profile.negocio_id) || (email ? await resolveRemoteNegocio(email) : undefined)
+    if (remoteNegocio) {
+      await assertSameNegocio(remoteNegocio)
+      await setNegocioId(remoteNegocio)
+    }
+    const { syncNow } = await import('./sync')
+    await syncNow()
+  } catch {
+    // La sesión local ya está abierta; la nube se actualiza en el siguiente intento.
+  }
+}
+
 export async function loginWithPasswordAndPin(input: { login: string; password: string; pin: string }): Promise<AppUser> {
   assertLoginOpen()
   const login = input.login.trim()
@@ -539,6 +570,19 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
   let local = await findLocalUserByLogin(login)
   let cloudOk = false
   let employeeVerified = false
+  if (local?.id && local.active && !local.debeCambiarPassword) {
+    const passwordOk = await localPasswordMatches(local, password)
+    const pinOk = Boolean(local.pinHash && await verifyPin(pin.trim(), local.pinSalt, local.pinHash))
+    if (passwordOk && pinOk) {
+      await ensureLocalNegocio()
+      const negocioId = local.negocioId || (await getNegocioId())
+      await db.users.update(local.id, { deviceReady: true, negocioId, needsLocalPin: false })
+      local = { ...local, deviceReady: true, negocioId, needsLocalPin: false }
+      await rememberEmployeeCloudTicket(local, pin, password)
+      if (isSupabaseConfigured()) void refreshCloudLoginInBackground(login, password, pin)
+      return finishLogin(local, pin)
+    }
+  }
   if (isSupabaseConfigured() && (navigator.onLine || Boolean(window.ferreposDesktop))) {
     try {
       let email = ''

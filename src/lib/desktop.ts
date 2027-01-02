@@ -16,6 +16,9 @@ export interface FerreposDesktop {
   installUpdate: () => Promise<void>
   onUpdateReady: (listener: (info: DesktopUpdateInfo) => void) => () => void
   copyText?: (text: string) => Promise<void>
+  saveAutoBackup?: (payload: string) => Promise<string>
+  onFlushBeforeClose?: (listener: () => void) => () => void
+  notifyCloseReady?: () => void
 }
 
 export function getDesktop(): FerreposDesktop | undefined {

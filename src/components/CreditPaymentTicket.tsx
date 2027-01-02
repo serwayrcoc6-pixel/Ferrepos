@@ -1,5 +1,5 @@
 import { dualCurrencyOn, secondaryMoney } from '../lib/currency'
-import { formatDate, formatDateTime } from '../lib/dates'
+import { formatDateTime } from '../lib/dates'
 import { formatMoney } from '../lib/money'
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -11,7 +11,7 @@ import { ReceiptAskDialog } from './ReceiptAskDialog'
 import { CreditAskTicket } from './ReceiptTickets'
 import { PrintTicketButton } from './PrintTicketButton'
 import { TicketHeader } from './TicketPaper'
-import { CreditTicketInstallments, usePendingCreditInstallments } from './CreditTicketInstallments'
+import { CreditTicketInstallments, useCreditPaymentTicketSummary } from './CreditTicketInstallments'
 import { PAYMENT_LABELS, type AppSettings, type CreditPayment, type TicketWidth } from '../types'
 
 export function CreditPaymentTicket({ payment, settings, onClose, onWidthChange, justPaid = false }: {
@@ -27,7 +27,7 @@ export function CreditPaymentTicket({ payment, settings, onClose, onWidthChange,
   const cash = (payment.paymentMethod ?? 'cash') === 'cash'
   const mode = printMode(settings, 'creditPayment')
   const customer = useLiveQuery(() => (payment.customerId ? db.customers.get(payment.customerId) : undefined), [payment.customerId])
-  const pendingInstallments = usePendingCreditInstallments(payment) ?? []
+  const ticketSummary = useCreditPaymentTicketSummary(payment, settings)
   const [choice] = useState<'ask' | 'print' | 'skip'>(() => !justPaid || mode === 'auto' ? 'print' : mode === 'off' ? 'skip' : 'ask')
   const printNow = justPaid && mode === 'auto'
   const closeRef = useRef(onClose)
@@ -55,7 +55,10 @@ export function CreditPaymentTicket({ payment, settings, onClose, onWidthChange,
       `Abono: ${money(payment.amount)}`,
       `Método: ${PAYMENT_LABELS[payment.paymentMethod ?? 'cash']}`,
       payment.balanceAfter != null ? `Saldo pendiente: ${money(payment.balanceAfter)}` : '',
-      ...pendingInstallments.map((item) => `${item.number}.ª cuota ${formatDate(item.dueAt, settings.locale)} · ${money(Math.max(0, item.amount - item.paid))}`),
+      ...(ticketSummary?.paid ?? []),
+      ticketSummary?.settled ? 'CRÉDITO LIQUIDADO' : '',
+      ticketSummary?.next ?? '',
+      ticketSummary?.remain ?? '',
     ].filter(Boolean)
     return (
       <ReceiptAskDialog

@@ -18,6 +18,9 @@ interface FerreposDesktopBridge {
   installUpdate: () => Promise<void>
   onUpdateReady: (listener: (info: { version: string }) => void) => () => void
   copyText?: (text: string) => Promise<void>
+  saveAutoBackup?: (payload: string) => Promise<string>
+  onFlushBeforeClose?: (listener: () => void) => () => void
+  notifyCloseReady?: () => void
 }
 
 interface Window {

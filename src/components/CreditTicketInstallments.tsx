@@ -1,32 +1,37 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/database'
-import { customerSchedule } from '../lib/credit'
-import { formatDate } from '../lib/dates'
-import { formatMoney } from '../lib/money'
+import { creditPaymentTicketSummary } from '../lib/creditTicket'
 import type { AppSettings, CreditPayment } from '../types'
 
-export function usePendingCreditInstallments(payment: CreditPayment) {
+export function useCreditPaymentTicketSummary(payment: CreditPayment, settings: AppSettings) {
   return useLiveQuery(async () => {
-    const balance = payment.balanceAfter ?? 0
-    if (balance <= 0) return []
     const sales = payment.customerId
       ? await db.sales.where('customerId').equals(payment.customerId).toArray()
       : await db.sales.filter((sale) => sale.customerName === payment.customerName).toArray()
     const returns = await db.returns.toArray()
-    return customerSchedule(sales, returns, balance).filter((item) => item.status !== 'paid')
-  }, [payment.customerId, payment.customerName, payment.balanceAfter])
+    return creditPaymentTicketSummary(sales, returns, payment, settings)
+  }, [payment.customerId, payment.customerName, payment.balanceAfter, payment.balanceBefore, payment.amount, settings.locale, settings.currency])
 }
 
 export function CreditTicketInstallments({ payment, settings }: { payment: CreditPayment; settings: AppSettings }) {
-  const items = usePendingCreditInstallments(payment) ?? []
-  if (!items.length) return null
+  const summary = useCreditPaymentTicketSummary(payment, settings)
+  if (!summary) return null
+  if (!summary.paid.length && !summary.next && !summary.settled) return null
   return (
     <div className="mt-1">
-      {items.map((item) => (
-        <p key={`${item.saleId}-${item.number}-${item.dueAt}`} className="ticket-cuota text-[11px] font-bold" style={{ fontWeight: 700 }}>
-          {item.number}.ª cuota {formatDate(item.dueAt, settings.locale)} · {formatMoney(Math.max(0, item.amount - item.paid), settings.locale, settings.currency)}
+      {summary.paid.map((line) => (
+        <p key={line} className="ticket-cuota text-[11px] font-bold line-through" style={{ fontWeight: 700, textDecoration: 'line-through' }}>
+          {line}
         </p>
       ))}
+      {summary.settled ? (
+        <p className="ticket-cuota text-[11px] font-bold" style={{ fontWeight: 700 }}>CRÉDITO LIQUIDADO</p>
+      ) : (
+        <>
+          {summary.next ? <p className="ticket-cuota text-[11px] font-bold" style={{ fontWeight: 700 }}>{summary.next}</p> : null}
+          {summary.remain ? <p className="text-[11px]">{summary.remain}</p> : null}
+        </>
+      )}
     </div>
   )
 }

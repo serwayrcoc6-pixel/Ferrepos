@@ -1,12 +1,11 @@
 {
-  "version": "0.1.62",
-  "appVersion": "0062",
+  "version": "0.1.63",
+  "appVersion": "0063",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "Mi cuenta muestra primero la foto, el nombre, el usuario, el rol y el correo; las pestañas quedan en medio y los bloques de Perfil abren cerrados.",
-    "El tema Claro, Oscuro o Automático se guarda como preferencia del usuario y ya no se revierte al sincronizar la configuración.",
-    "Configuración respeta los permisos de Cambiar configuración y de cada pestaña asignados en Roles y Usuarios.",
-    "El modo claro usa textos más oscuros y bordes más definidos para leerse mejor en el mostrador.",
-    "Puedes cargar un logotipo opcional para Modo Claro / Día; si no hay uno, se usa el logotipo principal."
+    "En modo claro, el recuadro Cambio y los textos claros sobre fondos suaves usan contraste oscuro para leerse bien.",
+    "El inicio de sesión y la pantalla inicial muestran de inmediato los datos locales; la sincronización con la nube corre en segundo plano.",
+    "En el .exe se guarda un respaldo automático en Documentos/FerrePOS-Respaldos y, al cerrar, se envían los cambios pendientes si hay internet.",
+    "El ticket de venta a crédito y el de abono muestran solo el próximo pago y las cuotas restantes, o CRÉDITO LIQUIDADO al terminar."
   ]
 }

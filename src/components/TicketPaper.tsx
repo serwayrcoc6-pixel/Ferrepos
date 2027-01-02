@@ -4,6 +4,7 @@ import { saleSecondary } from '../lib/currency'
 import { formatDate, formatDateTime } from '../lib/dates'
 import { formatMoney } from '../lib/money'
 import { creditTermsLabel, downPaymentLabel } from '../lib/credit'
+import { creditSaleTicketSummary } from '../lib/creditTicket'
 import { storePhoneLabel } from '../lib/premiumPdf'
 import { pointsValidity } from '../lib/tax'
 import { DEFAULT_TICKET, PAYMENT_LABELS, type AppSettings, type Sale, type TicketWidth } from '../types'
@@ -59,6 +60,7 @@ export function TicketPaper({ sale, settings, width, id }: { sale: Sale; setting
   const shownSubtotal = hideTax && sale.taxMode !== 'included' ? sale.subtotal + (sale.taxAmount ?? 0) : sale.subtotal
   const secondary = saleSecondary(sale, settings)
   const warranties = settings.modules?.returns ? sale.items.filter((item) => item.warrantyDays) : []
+  const creditSummary = sale.creditPlan ? creditSaleTicketSummary(sale.creditPlan, settings) : null
 
   return (
     <article id={id} aria-label="Ticket térmico" data-width={width} className={`ticket-paper mx-auto bg-white py-4 text-black shadow-xl ${width === 58 ? 'px-2' : 'px-3'}`} style={{ width: `${width}mm`, maxWidth: '100%' }}>
@@ -72,9 +74,8 @@ export function TicketPaper({ sale, settings, width, id }: { sale: Sale; setting
       {sale.creditPlan ? (
         <div className="text-[11px]">
           <p>{creditTermsLabel(sale.creditPlan)} · {sale.creditPlan.installments} × {formatMoney(sale.creditPlan.schedule[0].amount, settings.locale, settings.currency)} · Total crédito {formatMoney(sale.creditPlan.total, settings.locale, settings.currency)}</p>
-          {sale.creditPlan.schedule.map((item) => (
-            <p key={item.number} className="ticket-cuota font-bold" style={{ fontWeight: 700 }}>{item.number}.ª cuota {formatDate(item.dueAt, settings.locale)} · {formatMoney(item.amount, settings.locale, settings.currency)}</p>
-          ))}
+          {creditSummary?.next ? <p className="ticket-cuota font-bold" style={{ fontWeight: 700 }}>{creditSummary.next}</p> : null}
+          {creditSummary ? <p>{creditSummary.remain}</p> : null}
         </div>
       ) : null}
       {design.showSeller && sale.cashierName ? <p className="text-[11px]">Vendedor: {sale.cashierName}</p> : null}

@@ -586,6 +586,16 @@ export async function syncNow(): Promise<SyncResult> {
   return syncPending({ ignoreBackoff: true })
 }
 
+export async function flushPendingSync(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return
+  if (!(await db.syncQueue.count())) return
+  try {
+    await syncPending({ ignoreBackoff: true })
+  } catch {
+    // El cierre no debe bloquearse si la nube no responde a tiempo.
+  }
+}
+
 let flushTimer: number | undefined
 export function flushCloudSoon(): void {
   if (typeof window === 'undefined') return

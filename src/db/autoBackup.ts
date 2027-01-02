@@ -3,7 +3,7 @@ import { isSupabaseConfigured } from '../lib/supabase'
 import { DEFAULT_SYNC_SCHEDULE, syncSchedule } from '../lib/syncSchedule'
 import { saveContinuousBackup, stopBackupWorker, WATCHED_TABLES } from './backup'
 import { db, getSettings } from './database'
-import { syncPending, type SyncResult } from './sync'
+import { flushPendingSync, syncPending, type SyncResult } from './sync'
 
 const watched = new Set<string>(WATCHED_TABLES)
 const REASONS: [string, string][] = [['sales', 'venta'], ['purchases', 'compra'], ['products', 'producto']]
@@ -136,10 +136,15 @@ export function startAutoBackup(onSync: (result: SyncResult) => void, onExitRemi
     lastActivity = Date.now()
   }
 
+  const flushOnClose = () => {
+    if (options.continuous || options.onExit) void flushBackup()
+    if (navigator.onLine) void flushPendingSync()
+  }
+
   const onBeforeUnload = (event: BeforeUnloadEvent) => {
     if (skipPrompt) return
     const pending = dirty || running != null
-    if (options.continuous || options.onExit) void flushBackup()
+    flushOnClose()
     if (!options.onExit || (!pending && !unacknowledged)) return
     unacknowledged = false
     event.preventDefault()
@@ -150,10 +155,10 @@ export function startAutoBackup(onSync: (result: SyncResult) => void, onExitRemi
   }
 
   const onHide = () => {
-    if (document.visibilityState === 'hidden' && (options.continuous || options.onExit)) void flushBackup()
+    if (document.visibilityState === 'hidden') flushOnClose()
   }
   const onPageHide = () => {
-    if (options.continuous || options.onExit) void flushBackup()
+    flushOnClose()
   }
 
   void refreshOptions().then(async () => {
@@ -170,6 +175,20 @@ export function startAutoBackup(onSync: (result: SyncResult) => void, onExitRemi
   window.addEventListener('pagehide', onPageHide)
   document.addEventListener('visibilitychange', onHide)
   const interval = window.setInterval(() => void checkSync(), 15_000)
+  const diskTimer = window.setInterval(() => {
+    if (active && window.ferreposDesktop && options.continuous) void flushBackup(true)
+  }, 5 * 60_000)
+  const stopDesktopClose = window.ferreposDesktop?.onFlushBeforeClose?.(() => {
+    void (async () => {
+      flushOnClose()
+      try {
+        await flushBackup(true)
+        await flushPendingSync()
+      } finally {
+        window.ferreposDesktop?.notifyCloseReady?.()
+      }
+    })()
+  })
 
   return () => {
     active = false
@@ -180,6 +199,8 @@ export function startAutoBackup(onSync: (result: SyncResult) => void, onExitRemi
     window.removeEventListener('pagehide', onPageHide)
     document.removeEventListener('visibilitychange', onHide)
     window.clearInterval(interval)
+    window.clearInterval(diskTimer)
+    stopDesktopClose?.()
     if (options.continuous || options.onExit) void flushBackup()
   }
 }

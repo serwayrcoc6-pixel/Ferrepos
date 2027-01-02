@@ -41,6 +41,7 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow = null
 let updateTimer = null
 let updateDownloaded = false
+let allowClose = false
 
 function distDir() {
   return path.join(app.getAppPath(), 'dist')
@@ -220,6 +221,27 @@ function registerIpc() {
   ipcMain.handle('copy-text', async (_event, text) => {
     clipboard.writeText(String(text ?? ''))
   })
+
+  ipcMain.handle('save-auto-backup', async (_event, payload) => {
+    const dir = path.join(app.getPath('documents'), 'FerrePOS-Respaldos')
+    await fs.promises.mkdir(dir, { recursive: true })
+    const latest = path.join(dir, 'auto-backup.json')
+    if (fs.existsSync(latest)) {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+      await fs.promises.copyFile(latest, path.join(dir, `auto-backup-${stamp}.json`))
+    }
+    await fs.promises.writeFile(latest, String(payload ?? ''), 'utf8')
+    const files = (await fs.promises.readdir(dir))
+      .filter((name) => /^auto-backup.*\.json$/i.test(name))
+      .map((name) => ({ name, full: path.join(dir, name) }))
+    const dated = await Promise.all(files.map(async (file) => ({ ...file, mtime: (await fs.promises.stat(file.full)).mtimeMs })))
+    dated.sort((a, b) => b.mtime - a.mtime)
+    for (const extra of dated.slice(5)) {
+      if (extra.name === 'auto-backup.json') continue
+      await fs.promises.unlink(extra.full).catch(() => undefined)
+    }
+    return latest
+  })
 }
 
 function createWindow() {
@@ -246,8 +268,24 @@ function createWindow() {
     mainWindow.show()
   })
 
+  mainWindow.on('close', (event) => {
+    if (allowClose || !mainWindow || mainWindow.isDestroyed()) return
+    event.preventDefault()
+    const finish = () => {
+      allowClose = true
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close()
+    }
+    const timer = setTimeout(finish, 2500)
+    ipcMain.once('close-ready', () => {
+      clearTimeout(timer)
+      finish()
+    })
+    mainWindow.webContents.send('flush-before-close')
+  })
+
   mainWindow.on('closed', () => {
     mainWindow = null
+    allowClose = false
   })
 
   if (!app.isPackaged) {
