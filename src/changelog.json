@@ -1,10 +1,9 @@
 {
-  "version": "0.1.55",
-  "appVersion": "0055",
+  "version": "0.1.56",
+  "appVersion": "0056",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "La sincronización ya no intenta guardar productos ni otros registros con id vacío, y los cambios pendientes pueden volver a En línea.",
-    "Cada usuario abre, cobra y cierra su propia caja. El encabezado y Resumen muestran el turno y el efectivo de la caja activa.",
-    "El administrador puede ver cada caja por usuario y el filtro Todos los cajeros para el efectivo total del negocio."
+    "La cuenta de administrador ya no se cae al abrir Caja o Resumen por una escritura dentro de la consulta en vivo de turnos.",
+    "El empleado sincroniza ventas, turnos, movimientos y productos por la función segura de la nube, sin el error de permisos 42501."
   ]
 }

@@ -89,18 +89,36 @@ export async function loginWithPin(username: string, pin: string): Promise<AppUs
     const pinHash = await hashPin(cleanPin, pinSalt)
     const pinLength = cleanPin.length === 6 ? 6 : 4
     await db.users.update(user.id, { pinSalt, pinHash, pinLength })
+    await rememberEmployeeCloudTicket({ ...user, pinSalt, pinHash, pinLength }, cleanPin)
     return { ...user, pinSalt, pinHash, pinLength }
   }
   if (user.id && user.pinLength !== cleanPin.length) {
     const pinLength = cleanPin.length === 6 ? 6 : 4
     await db.users.update(user.id, { pinLength })
+    await rememberEmployeeCloudTicket({ ...user, pinLength }, cleanPin)
     return { ...user, pinLength }
   }
+  await rememberEmployeeCloudTicket(user, cleanPin)
   return user
+}
+
+async function rememberEmployeeCloudTicket(user: AppUser, pin: string, password?: string): Promise<void> {
+  if (user.role === 'admin') return
+  const secret = (password || user.tempPassword || '').trim()
+  const accessPin = (pin || user.accessPin || '').trim()
+  if (!secret || !accessPin) return
+  const { saveEmployeeTicket } = await import('../lib/employeeCloud')
+  saveEmployeeTicket({
+    identifier: (user.email || user.username).trim(),
+    password: secret,
+    pin: accessPin,
+    negocioId: user.negocioId,
+  })
 }
 
 async function finishLogin(user: AppUser, pin: string): Promise<AppUser> {
   writeLoginGuard(0, 0)
+  await rememberEmployeeCloudTicket(user, pin)
   const pinLength = pin.length === 6 ? 6 : 4
   if (user.id && pinHashNeedsUpgrade(user.pinHash)) {
     const pinSalt = newSalt()
@@ -618,6 +636,7 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
     await db.users.update(local.id, { deviceReady: true, negocioId, needsLocalPin: false })
     local = { ...local, deviceReady: true, negocioId, needsLocalPin: false }
   }
+  await rememberEmployeeCloudTicket(local, pin, password)
   return finishLogin(local, pin)
 }
 

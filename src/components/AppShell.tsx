@@ -37,7 +37,7 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useSession } from '../context/SessionContext'
-import { db, getOpenShift, getSettings } from '../db/database'
+import { assignLegacyShiftUserIds, db, getOpenShift, getSettings } from '../db/database'
 import { syncNow } from '../db/sync'
 import { startRealtimeSync } from '../db/realtime'
 import { clearCloudChanges, countPendingNoticeUploads } from '../db/cloudNotice'
@@ -104,6 +104,10 @@ export function AppShell() {
   const syncError = useLiveQuery(async () => (await db.syncQueue.filter((item) => Boolean(item.lastError)).first())?.lastError ?? '', [], '')
   const settings = useLiveQuery(() => getSettings())
   const shift = useLiveQuery(() => getOpenShift(session.user?.id), [session.user?.id])
+  useEffect(() => {
+    if (!session.user?.id) return
+    void assignLegacyShiftUserIds(session.user.id, session.user.name)
+  }, [session.user?.id, session.user?.name])
   const [syncMessage, setSyncMessage] = useState('')
   const [syncing, setSyncing] = useState(false)
   const [cloudAuthOpen, setCloudAuthOpen] = useState(false)

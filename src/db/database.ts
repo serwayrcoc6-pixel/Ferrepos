@@ -413,7 +413,7 @@ export async function getSettings(): Promise<AppSettings> {
   rememberFolio(current)
   rememberWeightUnit(current)
   if (current) return normalizeSettings(current)
-  await db.settings.put(DEFAULT_SETTINGS)
+  if (!Dexie.currentTransaction) await db.settings.put(DEFAULT_SETTINGS)
   return normalizeSettings(DEFAULT_SETTINGS)
 }
 
@@ -434,11 +434,16 @@ export async function getOpenShift(userId?: number): Promise<CashShift | undefin
   if (own) return own
   const userName = actor?.id === id ? actor.name : (await db.users.get(id))?.name
   const legacy = open.find((shift) => shiftBelongsTo(shift, id, userName))
-  if (legacy?.id && !legacy.userId) {
-    await db.shifts.update(legacy.id, { userId: id })
-    return { ...legacy, userId: id }
+  return legacy ? { ...legacy, userId: legacy.userId ?? id } : undefined
+}
+
+export async function assignLegacyShiftUserIds(userId: number, userName?: string): Promise<void> {
+  const shifts = await db.shifts.toArray()
+  for (const shift of shifts) {
+    if (!shift.id || shift.userId) continue
+    if (!shiftBelongsTo(shift, userId, userName)) continue
+    await db.shifts.update(shift.id, { userId })
   }
-  return legacy
 }
 
 export async function getOpenShifts(): Promise<CashShift[]> {

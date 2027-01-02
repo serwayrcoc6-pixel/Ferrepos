@@ -4,7 +4,7 @@ import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser, CreditAccount, Product, Sale } from '../types'
 import { isBcryptHash, verifyPin } from '../lib/auth'
-import { isCloudBackoffError, writeCloudRow, writeSaleCloud } from './cloudWrite'
+import { deleteCloudRow, employeeCloudWritesActive, isCloudBackoffError, writeCloudRow, writeSaleCloud } from './cloudWrite'
 import { storedImageToBlob } from '../lib/storedImage'
 import { currentPullRun, isPullingFromCloud } from './syncLock'
 
@@ -181,7 +181,10 @@ async function uploadProductPhoto(product: Product): Promise<string | null> {
     upsert: true,
     contentType: photo.type || 'image/webp',
   })
-  if (error) throw error
+  if (error) {
+    if (await employeeCloudWritesActive()) return null
+    throw error
+  }
   return path
 }
 
@@ -192,11 +195,7 @@ async function pushQueueItem(itemId: number): Promise<void> {
 
   if (item.operation === 'delete') {
     if (item.entity === 'products' || item.entity === 'sales' || item.entity === 'customers') {
-      const negocioId = await getNegocioId()
-      let query = supabase.from(item.entity).delete().eq('local_id', item.localId)
-      if (negocioId) query = query.eq('negocio_id', negocioId)
-      const { error } = await query
-      if (error) throw error
+      await deleteCloudRow(item.entity, item.localId)
     }
     await db.syncQueue.delete(itemId)
     return
@@ -223,9 +222,12 @@ async function pushQueueItem(itemId: number): Promise<void> {
       weight_unit: product.weightUnit ?? null,
     }
     const negocioId = await getNegocioId()
-    const remote = negocioId
-      ? await supabase.from('products').select('id, stock').eq('negocio_id', negocioId).eq('barcode', product.barcode).maybeSingle()
-      : await supabase.from('products').select('id, stock').eq('barcode', product.barcode).maybeSingle()
+    const employeeWrite = await employeeCloudWritesActive()
+    const remote = employeeWrite
+      ? { data: null as { id: string; stock: number } | null }
+      : negocioId
+        ? await supabase.from('products').select('id, stock').eq('negocio_id', negocioId).eq('barcode', product.barcode).maybeSingle()
+        : await supabase.from('products').select('id, stock').eq('barcode', product.barcode).maybeSingle()
     const remoteStock = remote.data?.stock == null ? undefined : Number(remote.data.stock)
     const lastStock = product.remoteStock ?? remoteStock
     const delta = lastStock == null ? 0 : product.stock - lastStock
@@ -234,17 +236,20 @@ async function pushQueueItem(itemId: number): Promise<void> {
       : await writeCloudRow('products', { ...catalog, stock: product.stock }, { onConflict: ['negocio_id,barcode', 'barcode'] })
     if (written.error) throw written.error
     const data = written.data
-    if (remote.data && delta !== 0) {
+    if (!employeeWrite && remote.data && delta !== 0) {
       const applied = await supabase.rpc('apply_stock_delta', { p_negocio: negocioId, p_barcode: product.barcode, p_delta: delta })
       if (applied.error && applied.error.code !== 'PGRST202' && !/could not find the function/i.test(applied.error.message)) {
         await supabase.from('products').update({ stock: product.stock }).eq('id', remote.data.id)
       }
     }
-    const nextRemote = await supabase.from('products').select('stock').eq('id', (typeof data?.id === 'string' ? data.id : undefined) ?? remote.data?.id).maybeSingle()
+    const remoteId = (typeof data?.id === 'string' ? data.id : undefined) ?? remote.data?.id ?? product.remoteId
+    const nextRemote = !employeeWrite && remoteId
+      ? await supabase.from('products').select('stock').eq('id', remoteId).maybeSingle()
+      : { data: typeof data?.stock === 'number' ? { stock: data.stock } : null }
     await db.products.update(product.id!, {
       syncStatus: 'synced',
       pendienteSincronizar: false,
-      remoteId: (typeof data?.id === 'string' ? data.id : undefined) ?? product.remoteId,
+      remoteId,
       remoteStock: nextRemote.data?.stock == null ? product.stock : Number(nextRemote.data.stock),
     })
   }
@@ -492,7 +497,18 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
 
   const supabase = getSupabase()
   const session = supabase ? await supabase.auth.getSession() : null
-  const { readEmployeeTicket } = await import('../lib/employeeCloud')
+  const { readEmployeeTicket, saveEmployeeTicket } = await import('../lib/employeeCloud')
+  if (!readEmployeeTicket()) {
+    const actor = (await import('../lib/access')).currentActor()
+    if (actor && actor.role !== 'admin' && actor.tempPassword && actor.accessPin) {
+      saveEmployeeTicket({
+        identifier: (actor.email || actor.username).trim(),
+        password: actor.tempPassword,
+        pin: actor.accessPin,
+        negocioId: actor.negocioId,
+      })
+    }
+  }
   if (!session?.data.session && !readEmployeeTicket()) {
     return {
       ok: false,
