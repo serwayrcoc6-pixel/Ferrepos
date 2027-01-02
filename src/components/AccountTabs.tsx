@@ -10,7 +10,7 @@ import { bonusLabel, daysBetween, payrollCode, payrollStatus, rangeLabel, schedu
 import { LEAVE_KIND_LABELS, PAY_FREQUENCY_LABELS, type AppSettings, type LeaveKind, type LeaveRequest, type PayrollPayment } from '../types'
 import { LeaveList } from './LeaveRequests'
 import { PayrollReceipt } from './PayrollReceipt'
-import { ProfilePanel } from './ProfilePanel'
+import { ProfileHero, ProfilePanel } from './ProfilePanel'
 import { useShowMore } from './ShowMore'
 
 export type AccountTab = 'perfil' | 'nominas' | 'descanso'
@@ -23,9 +23,17 @@ const TABS: { id: AccountTab; label: string; icon: typeof UserRound }[] = [
 
 export function AccountTabs({ wide = false, tab, onTab }: { wide?: boolean; tab: AccountTab; onTab: (tab: AccountTab) => void }) {
   const settings = useLiveQuery(() => getSettings())
-  if (!settings?.modules.payroll) return <ProfilePanel wide={wide} />
+  if (!settings?.modules.payroll) {
+    return (
+      <div className="space-y-4">
+        <ProfileHero />
+        <ProfilePanel wide={wide} />
+      </div>
+    )
+  }
   return (
     <div className="space-y-4">
+      <ProfileHero />
       <div className="grid grid-cols-3 gap-1 rounded-2xl bg-white/5 p-1" role="tablist" aria-label="Secciones de mi cuenta">
         {TABS.map((item) => (
           <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} onClick={() => onTab(item.id)} className={`flex flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-center text-xs leading-tight ${wide ? 'sm:flex-row sm:gap-2 sm:text-sm' : ''} ${tab === item.id ? 'bg-cyan-400 font-semibold text-slate-950' : 'text-slate-300'}`}>

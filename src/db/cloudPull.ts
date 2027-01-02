@@ -5,6 +5,7 @@ import { ensureCatalog } from './catalog'
 import { db, DEFAULT_SETTINGS, getSettings } from './database'
 import { ensureLocalNegocio, getNegocioId, resolveRemoteNegocio, setNegocioId } from '../lib/negocio'
 import { extraDataOf } from './cloudColumns'
+import { readStoredTheme, writeStoredTheme } from '../lib/palette'
 import { writeCloudRow } from './cloudWrite'
 import { storedImageToBlob, toStoredImage, type StoredImage } from '../lib/storedImage'
 import { normalizeSettings } from '../lib/settings'
@@ -141,6 +142,12 @@ export async function uploadTicketLogo(logo?: StoredImage): Promise<string | nul
   return uploadNamedLogo(logo, `${negocioId}/ticket-logo.png`)
 }
 
+export async function uploadLightLogo(logo?: StoredImage): Promise<string | null> {
+  const negocioId = await getNegocioId()
+  if (!negocioId) return null
+  return uploadNamedLogo(logo, `${negocioId}/logo-light.webp`)
+}
+
 async function uploadNamedLogo(logo: StoredImage | undefined, path: string): Promise<string | null> {
   const supabase = getSupabase()
   const blob = await storedImageToBlob(logo)
@@ -231,16 +238,29 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
       ? (existing?.passwordHash || remotePasswordHash || undefined)
       : (remotePasswordHash || existing?.passwordHash || undefined),
     photo: await toStoredImage(existing?.photo),
+    theme: (() => {
+      const remoteTheme = text(extra.theme)
+      const stored = existing?.id ? readStoredTheme(existing.id) : undefined
+      if (pendingLocal) return existing?.theme ?? stored
+      if (remoteTheme === 'light' || remoteTheme === 'dark' || remoteTheme === 'auto' || remoteTheme === 'system') return remoteTheme
+      return existing?.theme ?? stored
+    })(),
+    idleLockMinutes: extra.idle_lock_minutes === 5 || extra.idle_lock_minutes === 15 || extra.idle_lock_minutes === 0
+      ? extra.idle_lock_minutes
+      : existing?.idleLockMinutes,
   }
   if (existing?.id) {
     await db.users.put({ ...record, id: existing.id })
+    if (record.theme) writeStoredTheme(existing.id, record.theme)
     return db.users.get(existing.id)
   }
   if (localId && localId > 0 && !(await db.users.get(localId))) {
     await db.users.put({ ...record, id: localId })
+    if (record.theme) writeStoredTheme(localId, record.theme)
     return db.users.get(localId)
   }
   const id = await db.users.add(record)
+  if (record.theme) writeStoredTheme(id as number, record.theme)
   return db.users.get(id as number)
 }
 
@@ -974,12 +994,16 @@ async function pullCloudDataNow(): Promise<number> {
     const extra = extraDataOf(remoteSettings)
     const logoPath = text(remoteSettings.logo_path) || text(extra.logo_path) || (negocioId ? `${negocioId}/logo.webp` : '')
     const ticketLogoPath = text(extra.ticket_logo_path) || (negocioId ? `${negocioId}/ticket-logo.png` : '')
+    const lightLogoPath = text(extra.light_logo_path) || (negocioId ? `${negocioId}/logo-light.webp` : '')
     const remoteLogo = (typeof extra.logo_data === 'string' && extra.logo_data.startsWith('data:image/') ? extra.logo_data : undefined)
       ?? (logoPath ? await downloadStorageImage(logoPath) : undefined)
     const remoteTicketLogo = (typeof extra.ticket_logo_data === 'string' && extra.ticket_logo_data.startsWith('data:image/') ? extra.ticket_logo_data : undefined)
       ?? (ticketLogoPath ? await downloadStorageImage(ticketLogoPath) : undefined)
+    const remoteLightLogo = (typeof extra.light_logo_data === 'string' && extra.light_logo_data.startsWith('data:image/') ? extra.light_logo_data : undefined)
+      ?? (lightLogoPath ? await downloadStorageImage(lightLogoPath) : undefined)
     const logo = remoteLogo ?? (await toStoredImage(current?.logo))
     const ticketLogo = remoteTicketLogo ?? (await toStoredImage(current?.ticketLogo))
+    const logoLight = remoteLightLogo ?? (await toStoredImage(current?.logoLight))
     const next: AppSettings = {
       ...DEFAULT_SETTINGS,
       ...current,
@@ -1006,7 +1030,9 @@ async function pullCloudDataNow(): Promise<number> {
       palette: (text(remoteSettings.palette) || current?.palette || DEFAULT_SETTINGS.palette) as AppSettings['palette'],
       lightPalette: (text(remoteSettings.light_palette) || text(extra.light_palette) || current?.lightPalette) as AppSettings['lightPalette'],
       logo,
+      logoLight,
       ticketLogo,
+      themeMode: current?.themeMode,
       loyaltySpendStep: remoteSettings.loyalty_spend_step == null ? (current?.loyaltySpendStep ?? DEFAULT_SETTINGS.loyaltySpendStep) : num(remoteSettings.loyalty_spend_step),
       loyaltyPointsPerStep: remoteSettings.loyalty_points_per_step == null ? (current?.loyaltyPointsPerStep ?? DEFAULT_SETTINGS.loyaltyPointsPerStep) : num(remoteSettings.loyalty_points_per_step),
       loyaltyPointValue: remoteSettings.loyalty_point_value == null ? (current?.loyaltyPointValue ?? DEFAULT_SETTINGS.loyaltyPointValue) : num(remoteSettings.loyalty_point_value),
@@ -1063,8 +1089,10 @@ export async function pushStoreSettings(): Promise<void> {
   const negocioId = settings.negocioId || (await getNegocioId())
   const logoData = await toStoredImage(settings.logo)
   const ticketLogoData = await toStoredImage(settings.ticketLogo)
+  const lightLogoData = await toStoredImage(settings.logoLight)
   const logoPath = logoData ? await uploadStoreLogo(logoData) : null
   const ticketLogoPath = ticketLogoData ? await uploadTicketLogo(ticketLogoData) : null
+  const lightLogoPath = lightLogoData ? await uploadLightLogo(lightLogoData) : null
   const written = await writeCloudRow('settings', {
     id: negocioId || 'main',
     negocio_id: negocioId ?? null,
@@ -1119,8 +1147,11 @@ export async function pushStoreSettings(): Promise<void> {
       light_palette: settings.lightPalette ?? null,
       logo_path: logoPath,
       ticket_logo_path: ticketLogoPath,
+      light_logo_path: lightLogoPath,
       logo_data: logoData ?? null,
       ticket_logo_data: ticketLogoData ?? null,
+      light_logo_data: lightLogoData ?? null,
+      theme_mode: settings.themeMode ?? null,
       pos_style: settings.posStyle,
       quote_note: settings.quoteNote ?? null,
       show_quote_note: Boolean(settings.showQuoteNote),

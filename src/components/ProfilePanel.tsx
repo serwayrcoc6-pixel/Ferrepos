@@ -8,7 +8,7 @@ import { getSettings } from '../db/database'
 import { useObjectUrl } from '../hooks/useObjectUrl'
 import { compressProductPhoto } from '../lib/image'
 import { idleLockMinutes, type IdleLockMinutes } from '../lib/auth'
-import { applyTheme, isLightPalette, THEME_OPTIONS } from '../lib/palette'
+import { applyTheme, isLightPalette, preferredTheme, THEME_OPTIONS } from '../lib/palette'
 import type { AppUser, ThemeMode } from '../types'
 
 const IDLE_OPTIONS: { id: IdleLockMinutes; label: string }[] = [
@@ -39,6 +39,51 @@ function Field({ label, icon, children }: { label: string; icon?: ReactNode; chi
   )
 }
 
+export function ProfileHero() {
+  const session = useSession()
+  const user = session.user
+  const currentRole = session.roleOptions.find((option) => option.key === session.activeRole)?.label ?? session.baseRole
+  const [error, setError] = useState('')
+
+  function handlePhoto(file?: File) {
+    if (!file) return
+    setError('')
+    void (async () => {
+      try {
+        const compressed = await compressProductPhoto(file)
+        await updateOwnPreferences({ photo: compressed.blob })
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'No se pudo cargar la foto.')
+      }
+    })()
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-4 rounded-2xl bg-gradient-to-r from-cyan-400/15 to-transparent p-3">
+        <label className="relative cursor-pointer" title="Cambiar foto de perfil">
+          <UserAvatar user={user} className="h-20 w-20" />
+          <span className="absolute -bottom-1 -right-1 grid h-8 w-8 place-items-center rounded-full bg-cyan-400 text-slate-950">
+            <Camera className="h-4 w-4" />
+          </span>
+          <input type="file" accept="image/*" className="sr-only" aria-label="Cambiar foto de perfil" onChange={(event) => { handlePhoto(event.target.files?.[0]); event.target.value = '' }} />
+        </label>
+        <div className="min-w-0">
+          <p className="truncate text-lg font-semibold">{user?.name}</p>
+          <p className="text-xs text-slate-400">@{user?.username} · {currentRole}</p>
+          {user?.email ? <p className="truncate text-xs text-slate-400">{user.email}</p> : null}
+          {user?.photo ? (
+            <button type="button" className="mt-1 text-xs text-orange-300" onClick={() => void updateOwnPreferences({ photo: null })}>Quitar foto</button>
+          ) : (
+            <p className="mt-1 text-xs text-slate-500">Toca la foto para cambiarla.</p>
+          )}
+        </div>
+      </div>
+      {error ? <p role="alert" className="rounded-xl bg-orange-500/10 px-3 py-2 text-sm text-orange-300">{error}</p> : null}
+    </div>
+  )
+}
+
 export function ProfilePanel({ wide = false }: { wide?: boolean }) {
   const session = useSession()
   const navigate = useNavigate()
@@ -59,10 +104,9 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [picked, setPicked] = useState<ThemeMode | undefined>()
-  const [openPersonal, setOpenPersonal] = useState(true)
-  const [openSecurity, setOpenSecurity] = useState(true)
-  const theme = picked ?? user?.theme ?? settings?.themeMode ?? (isLightPalette(settings?.palette) ? 'light' : 'dark')
-  const currentRole = session.roleOptions.find((option) => option.key === session.activeRole)?.label ?? session.baseRole
+  const [openPersonal, setOpenPersonal] = useState(false)
+  const [openSecurity, setOpenSecurity] = useState(false)
+  const theme = picked ?? preferredTheme(user?.id, user?.theme, settings?.themeMode) ?? (isLightPalette(settings?.palette) ? 'light' : 'dark')
   const idleLock = idleLockMinutes(user?.idleLockMinutes)
 
   async function run(task: () => Promise<void>, done: string, fallback: string) {
@@ -79,19 +123,13 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
     }
   }
 
-  function handlePhoto(file?: File) {
-    if (!file) return
-    void run(async () => {
-      const compressed = await compressProductPhoto(file)
-      await updateOwnPreferences({ photo: compressed.blob })
-    }, 'Foto de perfil actualizada.', 'No se pudo cargar la foto.')
-  }
-
   async function handleTheme(next: ThemeMode) {
     setError('')
     setPicked(next)
     applyTheme(next)
     try {
+      const { writeStoredTheme } = await import('../lib/palette')
+      writeStoredTheme(user?.id, next)
       await updateOwnPreferences({ theme: next })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar el tema.')
@@ -163,25 +201,6 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
         {openPersonal ? (
           <div className={`grid gap-4 px-3 pb-3 ${wide ? 'lg:grid-cols-2' : ''}`}>
             <div className="space-y-4">
-              <div className="flex items-center gap-4 rounded-2xl bg-gradient-to-r from-cyan-400/15 to-transparent p-3">
-                <label className="relative cursor-pointer" title="Cambiar foto de perfil">
-                  <UserAvatar user={user} className="h-20 w-20" />
-                  <span className="absolute -bottom-1 -right-1 grid h-8 w-8 place-items-center rounded-full bg-cyan-400 text-slate-950">
-                    <Camera className="h-4 w-4" />
-                  </span>
-                  <input type="file" accept="image/*" className="sr-only" aria-label="Cambiar foto de perfil" onChange={(event) => { handlePhoto(event.target.files?.[0]); event.target.value = '' }} />
-                </label>
-                <div className="min-w-0">
-                  <p className="truncate text-lg font-semibold">{user?.name}</p>
-                  <p className="text-xs text-slate-400">@{user?.username} · {currentRole}</p>
-                  {user?.email ? <p className="truncate text-xs text-slate-400">{user.email}</p> : null}
-                  {user?.photo ? (
-                    <button type="button" className="mt-1 text-xs text-orange-300" onClick={() => void updateOwnPreferences({ photo: null })}>Quitar foto</button>
-                  ) : (
-                    <p className="mt-1 text-xs text-slate-500">Toca la foto para cambiarla.</p>
-                  )}
-                </div>
-              </div>
               <section className="rounded-2xl bg-white/5 p-3">
                 <label className="block text-sm font-medium">
                   <span className="mb-2 flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-cyan-300" />Rol activo</span>

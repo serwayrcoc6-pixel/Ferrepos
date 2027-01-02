@@ -1,5 +1,11 @@
 import { useObjectUrl } from '../hooks/useObjectUrl'
 import type { StoredImage } from '../lib/storedImage'
+import type { AppSettings } from '../types'
+
+export function brandLogo(settings?: Pick<AppSettings, 'logo' | 'logoLight'> | null, light = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light'): StoredImage | undefined {
+  if (light) return settings?.logoLight || settings?.logo
+  return settings?.logo
+}
 
 export function StoreLogo({ logo, name, className = 'h-10 w-10', fallback = false, thermal = false }: { logo?: StoredImage; name: string; className?: string; fallback?: boolean; thermal?: boolean }) {
   const url = useObjectUrl(logo)

@@ -44,7 +44,7 @@ import { clearCloudChanges, countPendingNoticeUploads } from '../db/cloudNotice'
 import { startAutoBackup } from '../db/autoBackup'
 import { useOnline } from '../hooks/useOnline'
 import { commandForKey, dispatchCommand, keyCombo, macroSettings, queueCommand, shortcutFor } from '../lib/macros'
-import { applyPalette, applyTheme } from '../lib/palette'
+import { applyPalette, applyTheme, preferredTheme, resolveTheme } from '../lib/palette'
 import { installPrintLayout } from '../lib/printer'
 import { hasCloudSession } from '../lib/cloudAuth'
 import { isSupabaseConfigured } from '../lib/supabase'
@@ -54,7 +54,7 @@ import { CloudAuthDialog } from './CloudAuthDialog'
 import { UserAvatar } from './ProfilePanel'
 import { StockAlertBar, StockBell } from './StockStatus'
 import { useStockAlerts } from '../hooks/useStockAlerts'
-import { StoreLogo } from './StoreLogo'
+import { brandLogo, StoreLogo } from './StoreLogo'
 import { UpdateBanner } from './UpdateBanner'
 
 const NAV_ICONS: Record<string, typeof ShoppingCart> = {
@@ -141,7 +141,9 @@ export function AppShell() {
     if (palette) applyPalette(palette, lightPalette)
   }, [palette, lightPalette])
 
-  const theme = session.user?.theme ?? settings?.themeMode
+  const theme = preferredTheme(session.user?.id, session.user?.theme, settings?.themeMode)
+  const lightMode = resolveTheme(settings?.palette ?? 'cyan', theme) === 'light'
+  const headerLogo = brandLogo(settings, lightMode)
   useEffect(() => {
     applyTheme(theme)
     if (theme !== 'auto' && theme !== 'system') return () => applyTheme(undefined)
@@ -291,7 +293,7 @@ export function AppShell() {
       {posMode ? null : (
       <aside className="glass sticky top-0 z-20 hidden h-screen w-60 shrink-0 flex-col border-r border-white/10 p-3 md:flex">
         <button type="button" onClick={() => navigate('/')} className="mb-3 flex shrink-0 items-center gap-3 px-2 text-left" aria-label="Ir a Resumen">
-          <StoreLogo logo={settings?.logo} name={settings?.storeName ?? 'FerrePOS'} fallback />
+          <StoreLogo logo={headerLogo} name={settings?.storeName ?? 'FerrePOS'} fallback />
           <div className="min-w-0">
             <p className="text-xs uppercase tracking-[0.28em] text-cyan-300">Ferretería</p>
             <h1 className="mt-1 truncate text-xl font-semibold tracking-tight">{settings?.storeName ?? 'FerrePOS'}</h1>
@@ -336,11 +338,11 @@ export function AppShell() {
                   <Menu className="h-5 w-5" />
                 </button>
                 <button type="button" onClick={() => navigate('/')} className="flex min-w-0 items-center gap-2 text-left md:hidden" aria-label="Ir a Resumen">
-                  <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
+                  <StoreLogo logo={headerLogo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
                   <p className="truncate text-sm font-semibold">{settings?.storeName ?? 'Ferretería'}</p>
                 </button>
                 <div className="hidden items-center gap-2 md:flex">
-                  <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
+                  <StoreLogo logo={headerLogo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
                   <Boxes className="h-4 w-4 text-cyan-300" />
                   <span className="text-sm text-slate-300">{shift ? 'Turno abierto' : 'Caja cerrada'}</span>
                 </div>
@@ -458,7 +460,7 @@ export function AppShell() {
           <div className="panel-solid flex h-full w-[84%] max-w-xs flex-col p-4" onClick={(event) => event.stopPropagation()}>
             <div className="mb-4 flex items-center justify-between">
               <button type="button" onClick={() => { setMenuOpen(false); navigate('/') }} className="flex min-w-0 items-center gap-2 text-left" aria-label="Ir a Resumen">
-                <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
+                <StoreLogo logo={headerLogo} name={settings?.storeName || 'FerrePOS'} className="h-8 w-8" fallback />
                 <p className="truncate font-semibold">{settings?.storeName ?? 'FerrePOS'}</p>
               </button>
               <button type="button" onClick={() => setMenuOpen(false)} className="rounded-full bg-white/10 p-2" aria-label="Cerrar menú">

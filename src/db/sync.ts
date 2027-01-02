@@ -148,6 +148,8 @@ function userPayload(user: AppUser, extras: Record<string, unknown> = {}) {
     debe_cambiar_password: false,
     extra_data: {
       pin_length: user.pinLength ?? null,
+      theme: user.theme ?? null,
+      idle_lock_minutes: user.idleLockMinutes ?? null,
     },
     ...extras,
   }

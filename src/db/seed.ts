@@ -8,7 +8,7 @@ export const PRODUCTION_FLAG = 'production-mode'
 
 async function ensureBusinessDefaults(): Promise<void> {
   const settings = await db.settings.get('main')
-  await db.settings.put({ ...DEFAULT_SETTINGS, ...settings, logo: await toStoredImage(settings?.logo), id: 'main' })
+  await db.settings.put({ ...DEFAULT_SETTINGS, ...settings, logo: await toStoredImage(settings?.logo), logoLight: await toStoredImage(settings?.logoLight), id: 'main' })
 
   const admins = await db.users.where('role').equals('admin').toArray()
   if (admins.length && !admins.some((user) => user.primaryAdmin)) {

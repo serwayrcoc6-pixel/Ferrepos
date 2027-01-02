@@ -97,6 +97,14 @@ export function canOpenSettings(can: (permission: Permission) => boolean): boole
   return can('settings') || SETTINGS_TAB_PERMISSIONS.some((permission) => can(permission))
 }
 
+export function canEditStoreSettings(can: (permission: Permission) => boolean, admin = false): boolean {
+  return admin || can('settings') || SETTINGS_TAB_PERMISSIONS.some((permission) => can(permission))
+}
+
+export function canEditSettingsTab(can: (permission: Permission) => boolean, tab: Permission, admin = false): boolean {
+  return admin || can('settings') || can(tab)
+}
+
 export function navLinkEnabled(link: NavLinkDef, modules?: Partial<ModuleFlags> | null): boolean {
   if (!modules) return true
   if (link.module && modules[link.module] === false) return false

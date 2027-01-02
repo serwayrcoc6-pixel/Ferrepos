@@ -1,4 +1,5 @@
-import { assertAdmin } from '../lib/access'
+import { assertSignedIn } from '../lib/access'
+import { can } from '../lib/auth'
 import { customerSchedule } from '../lib/credit'
 import { fromDateInput, toDateInput } from '../lib/dates'
 import { formatMoney } from '../lib/money'
@@ -118,8 +119,13 @@ function toSmtp(config: EmailSettings, pass: string): Smtp {
   return { host: config.host, port: config.port, user: config.user, pass, from: config.from || config.user, name: config.senderName }
 }
 
+function assertEmailSettingsAccess(): void {
+  const actor = assertSignedIn()
+  if (actor.role !== 'admin' && !can(actor, 'settings') && !can(actor, 'settingsCorreo')) throw new Error('No tienes permiso para esta acción.')
+}
+
 export async function saveEmailSettings(input: EmailSettings, password: string, admin: string): Promise<void> {
-  assertAdmin()
+  assertEmailSettingsAccess()
   const settings = await getSettings()
   const config = clean(input)
   const recipient = admin.trim()
@@ -134,7 +140,7 @@ export async function saveEmailSettings(input: EmailSettings, password: string, 
 }
 
 export async function removeEmailSettings(): Promise<void> {
-  assertAdmin()
+  assertEmailSettingsAccess()
   const settings = await getSettings()
   await db.transaction('rw', db.settings, db.meta, async () => {
     await db.settings.put({ ...settings, email: undefined })
@@ -227,7 +233,7 @@ async function transmit(transport: Transport, message: MailMessage): Promise<voi
 }
 
 export async function sendTestEmail(input: EmailSettings, password: string, to: string): Promise<string> {
-  assertAdmin()
+  assertEmailSettingsAccess()
   const settings = await getSettings()
   const transport = await transportFor(clean(input), password)
   const recipient = to.trim() || (transport.kind === 'smtp' ? transport.smtp.from : '')

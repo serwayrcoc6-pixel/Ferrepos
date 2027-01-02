@@ -1,4 +1,5 @@
-import { assertAnyPermission, assertPermission } from '../lib/access'
+import { assertPermission, assertSignedIn } from '../lib/access'
+import { can } from '../lib/auth'
 import { convertWeight, deliveryZones, fold, measureUnits, newId, rememberWeightUnit, vehicles, WEIGHT_REFERENCE } from '../lib/logistics'
 import { roundMoney } from '../lib/money'
 import { sizeGroups } from '../lib/sizes'
@@ -38,8 +39,10 @@ export function unitLocked(name: string): boolean {
 }
 
 export async function saveWeightUnit(unit: WeightUnit): Promise<number> {
-  assertAnyPermission('settings', 'units')
-  assertPermission('adminEdit')
+  const actor = assertSignedIn()
+  if (actor.role !== 'admin' && !can(actor, 'settings') && !can(actor, 'settingsNegocio') && !(can(actor, 'units') && can(actor, 'adminEdit'))) {
+    throw new Error('No tienes permiso para esta acción.')
+  }
   if (unit !== 'kg' && unit !== 'lb') throw new Error('Elige libras o kilogramos.')
   const converted = await db.transaction('rw', [db.settings, db.products, db.syncQueue, db.meta], async () => {
     const settings = await getSettings()

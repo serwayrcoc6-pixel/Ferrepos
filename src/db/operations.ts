@@ -1210,8 +1210,8 @@ export async function savePosStyle(style: PosStyle): Promise<void> {
 }
 
 export async function saveModuleFlag(key: keyof ModuleFlags, value: boolean): Promise<void> {
-  assertPermission('settings')
-  assertPermission('adminEdit')
+  const actor = assertSignedIn()
+  if (actor.role !== 'admin' && !can(actor, 'settings') && !can(actor, 'settingsModulos')) throw new Error('No tienes permiso para esta acción.')
   const current = await getSettings()
   const modules = { ...current.modules, [key]: value }
   await db.settings.put({ ...current, modules, dualCurrency: modules.dualCurrency })
@@ -1303,14 +1303,15 @@ export async function saveSoundSettings(sounds: AppSettings['sounds']): Promise<
 }
 
 export async function saveStoreSettings(settings: AppSettings): Promise<void> {
-  assertPermission('settings')
-  assertPermission('adminEdit')
+  const actor = assertSignedIn()
+  const { canEditStoreSettings } = await import('../lib/accessCatalog')
+  if (!canEditStoreSettings((permission) => can(actor, permission), actor.role === 'admin')) throw new Error('No tienes permiso para esta acción.')
   if (settings.storePhone.trim() && !/^[\d\s()+.-]{5,25}$/.test(settings.storePhone.trim())) throw new Error('Revisa el teléfono del negocio.')
   const current = await getSettings()
   const sounds = settings.sounds ?? current.sounds
   const { rememberSoundSettings } = await import('../lib/soundEffects')
   rememberSoundSettings(sounds)
-  await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), ticketLogo: await toStoredImage(settings.ticketLogo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, catalogTombstones: current.catalogTombstones, macros: current.macros, sounds })
+  await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), logoLight: await toStoredImage(settings.logoLight), ticketLogo: await toStoredImage(settings.ticketLogo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, catalogTombstones: current.catalogTombstones, macros: current.macros, sounds })
   const { markSettingsPendingSync } = await import('./cloudNotice')
   await markSettingsPendingSync()
   const { pushStoreSettings } = await import('./cloudPull')
@@ -1323,7 +1324,8 @@ export async function lastSaleId(): Promise<number> {
 }
 
 export async function saveFolioSettings(input: { label: string; prefix: string; start: string }): Promise<void> {
-  assertAdmin()
+  const actor = assertSignedIn()
+  if (actor.role !== 'admin' && !can(actor, 'settings') && !can(actor, 'settingsTicket')) throw new Error('No tienes permiso para esta acción.')
   const label = input.label.trim()
   const prefix = input.prefix.trim()
   if (label.length > 20) throw new Error('La palabra del folio puede tener hasta 20 caracteres.')
@@ -1339,8 +1341,8 @@ export async function saveFolioSettings(input: { label: string; prefix: string; 
 }
 
 export async function saveMacroSettings(macros: MacroSettings): Promise<void> {
-  assertPermission('settings')
-  assertPermission('adminEdit')
+  const actor = assertSignedIn()
+  if (actor.role !== 'admin' && !can(actor, 'settings') && !can(actor, 'settingsMacros')) throw new Error('No tienes permiso para esta acción.')
   const current = await getSettings()
   await db.settings.put({ ...current, macros })
   const { markSettingsPendingSync } = await import('./cloudNotice')

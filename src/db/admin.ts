@@ -790,10 +790,16 @@ export async function updateOwnPreferences(input: { photo?: StoredImage | null; 
     next.name = input.name.trim()
   }
   if (input.photo !== undefined) next.photo = input.photo ? await toStoredImage(input.photo) : undefined
-  if (input.theme !== undefined) next.theme = input.theme ?? undefined
+  if (input.theme !== undefined) {
+    next.theme = input.theme ?? undefined
+    const { writeStoredTheme } = await import('../lib/palette')
+    writeStoredTheme(actor.id, input.theme)
+  }
   if (input.idleLockMinutes !== undefined) next.idleLockMinutes = idleLockMinutes(input.idleLockMinutes)
   await db.users.update(actor.id, next)
-  if (input.contact || input.name !== undefined) await enqueueSync('users', actor.id, 'upsert')
+  if (input.contact || input.name !== undefined || input.theme !== undefined || input.photo !== undefined || input.idleLockMinutes !== undefined) {
+    await enqueueSync('users', actor.id, 'upsert')
+  }
 }
 
 export async function resetUserPassword(

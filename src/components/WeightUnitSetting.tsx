@@ -32,7 +32,7 @@ export function WeightUnitSetting() {
     <div className="text-sm">
       <label className="block">
         <span className="mb-1 block text-slate-300">Unidad de peso del sistema</span>
-        <select value={unit} disabled={!settings || busy || !session.can('adminEdit')} onChange={(event) => void change(event.target.value as WeightUnit)} className="field disabled:opacity-60">
+        <select value={unit} disabled={!settings || busy || !(session.admin || session.can('settings') || session.can('settingsNegocio') || session.can('adminEdit'))} onChange={(event) => void change(event.target.value as WeightUnit)} className="field disabled:opacity-60">
           {WEIGHT_UNITS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
       </label>

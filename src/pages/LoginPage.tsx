@@ -2,7 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { KeyRound, LogIn, ShieldPlus } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { PinPad } from '../components/PinPad'
-import { StoreLogo } from '../components/StoreLogo'
+import { brandLogo, StoreLogo } from '../components/StoreLogo'
+import { applyTheme, resolveTheme } from '../lib/palette'
 import { UpdateBanner } from '../components/UpdateBanner'
 import { useSession } from '../context/SessionContext'
 import { db, getSettings } from '../db/database'
@@ -48,6 +49,10 @@ export function LoginPage() {
   useEffect(() => {
     void db.users.count().then((count) => setHasAnyUser(count > 0))
   }, [users])
+
+  useEffect(() => {
+    applyTheme(settings?.themeMode)
+  }, [settings?.themeMode])
 
   const title = useMemo(() => {
     if (view === 'create') return 'Crear cuenta de administrador'
@@ -159,7 +164,7 @@ export function LoginPage() {
       <div className="grid flex-1 place-items-center px-4 py-6">
         <div className="glass w-full max-w-lg rounded-3xl p-6">
           <div className="mb-3">
-            <StoreLogo logo={settings?.logo} name={settings?.storeName || 'FerrePOS'} className="h-12 w-12" />
+            <StoreLogo logo={brandLogo(settings, resolveTheme(settings?.palette ?? 'cyan', settings?.themeMode) === 'light')} name={settings?.storeName || 'FerrePOS'} className="h-12 w-12" />
           </div>
           <p className="text-xs uppercase tracking-[0.28em] text-cyan-300">{settings?.storeName || 'FerrePOS'}</p>
           <h1 className="mt-2 text-3xl font-semibold">{title}</h1>

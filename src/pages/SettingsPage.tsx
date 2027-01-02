@@ -26,7 +26,7 @@ import { DEFAULT_QUOTE_NOTE, quoteNoteText } from '../lib/quoteShare'
 import { applyTax, loyaltyEarned, pointsValidity } from '../lib/tax'
 import { PRINT_MODES, PRINT_OPERATIONS, printMode } from '../lib/printRules'
 import { DEFAULT_TICKET, POS_STYLES, type PosStyle, type AppSettings, type PrintMode, type ThemeMode, type ModuleFlags, type PaletteId, type Sale, type TaxMode, type TicketDesign, type TicketWidth } from '../types'
-import { SETTINGS_TABS } from '../lib/accessCatalog'
+import { canEditSettingsTab, SETTINGS_TABS } from '../lib/accessCatalog'
 
 const SECTIONS = SETTINGS_TABS
 
@@ -88,6 +88,7 @@ export function SettingsPage() {
   const [appearanceTouched, setAppearanceTouched] = useState(false)
   const [moduleNotice, setModuleNotice] = useState('')
   const [logoInfo, setLogoInfo] = useState('')
+  const [logoLightInfo, setLogoLightInfo] = useState('')
   const [ticketLogoInfo, setTicketLogoInfo] = useState('')
   const [drafts, setDrafts] = useState({
     taxRate: '0',
@@ -121,6 +122,8 @@ export function SettingsPage() {
   }, [settings])
 
   const allowedSections = SECTIONS.filter((item) => session.can(item.permission) && (item.id !== 'puntos' || form.modules?.loyalty) && (item.id !== 'cotizaciones' || form.modules?.quotes))
+  const sectionPermission = SECTIONS.find((item) => item.id === section)?.permission
+  const canEditSection = Boolean(sectionPermission && canEditSettingsTab(session.can, sectionPermission, session.admin)) || section === 'sonidos'
   useEffect(() => {
     if (!allowedSections.length) return
     if (!allowedSections.some((item) => item.id === section)) setSection(allowedSections[0].id)
@@ -153,6 +156,20 @@ export function SettingsPage() {
       setLogoInfo(`${compressed.type} · ${formatBytes(compressed.bytes)}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo cargar el logotipo.')
+    }
+  }
+
+  async function handleLogoLight(file?: File) {
+    if (!file) return
+    setError('')
+    try {
+      const compressed = await compressLogo(file)
+      const logoLight = await toStoredImage(compressed.blob)
+      setForm((current) => ({ ...current, logoLight }))
+      markDirty()
+      setLogoLightInfo(`${compressed.type} · ${formatBytes(compressed.bytes)}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo cargar el logotipo de modo claro.')
     }
   }
 
@@ -321,8 +338,8 @@ export function SettingsPage() {
 
       <div className={`grid gap-4 ${wide ? '' : 'xl:grid-cols-[1.1fr_0.9fr]'}`}>
         <section className="glass min-w-0 rounded-3xl p-5">
-          {session.can('adminEdit') || section === 'sonidos' ? null : <p className="mb-3 rounded-2xl bg-white/5 px-3 py-2 text-sm text-slate-400">Solo lectura: tu usuario no puede modificar la configuración.</p>}
-          <fieldset disabled={!session.can('adminEdit') && section !== 'sonidos'} className="min-w-0">
+          {canEditSection ? null : <p className="mb-3 rounded-2xl bg-white/5 px-3 py-2 text-sm text-slate-400">Solo lectura: tu usuario no puede modificar la configuración.</p>}
+          <fieldset disabled={!canEditSection} className="min-w-0">
           {section === 'negocio' ? (
             <div className="grid gap-3">
               <div className="flex items-center gap-3">
@@ -333,6 +350,14 @@ export function SettingsPage() {
                 </label>
               </div>
               {logoInfo ? <p className="text-xs text-slate-400">{logoInfo}</p> : null}
+              <div className="flex items-center gap-3">
+                <StoreLogo logo={form.logoLight || form.logo} name={form.storeName} className="h-14 w-14" />
+                <label className="cursor-pointer rounded-2xl bg-white/10 px-3 py-2 text-sm">
+                  Logotipo para Modo Claro / Día
+                  <input type="file" accept="image/*" className="hidden" onChange={(event) => void handleLogoLight(event.target.files?.[0])} />
+                </label>
+              </div>
+              {logoLightInfo ? <p className="text-xs text-slate-400">{logoLightInfo}</p> : <p className="text-xs text-slate-400">Opcional. Se usa en la barra superior y en el acceso cuando el sistema está en modo claro. Si no lo cargas, se usa el logotipo principal.</p>}
               <Field label="Nombre de la ferretería" help="Así aparece en el ticket y en el PDF. Ejemplo: Ferretería El Tornillo.">
                 <input value={form.storeName} onChange={(event) => patch({ storeName: event.target.value })} className="field" placeholder="Mi Negocio" />
               </Field>
@@ -641,7 +666,7 @@ export function SettingsPage() {
 
           </fieldset>
           {error ? <p role="alert" className="mt-3 text-sm text-orange-300">{error}</p> : null}
-          {!session.can('adminEdit') || section === 'pos' || section === 'macros' || section === 'correo' || section === 'archivo' || section === 'sonidos' || (section === 'modulos' && !dirty) ? null : <button type="button" onClick={() => void handleSave()} className="mt-4 rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-semibold text-slate-950">Guardar configuración</button>}
+          {!canEditSection || section === 'pos' || section === 'macros' || section === 'correo' || section === 'archivo' || section === 'sonidos' || (section === 'modulos' && !dirty) ? null : <button type="button" onClick={() => void handleSave()} className="mt-4 rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-semibold text-slate-950">Guardar configuración</button>}
           {dirty ? <p className="mt-2 text-sm text-orange-300">Hay cambios sin guardar.</p> : null}
           {saved ? <p role="status" className="mt-2 text-sm text-cyan-200">Configuración guardada en este dispositivo.</p> : null}
         </section>

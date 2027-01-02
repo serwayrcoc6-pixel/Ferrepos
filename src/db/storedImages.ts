@@ -33,4 +33,7 @@ export async function migrateStoredImages(): Promise<void> {
   if (settings?.ticketLogo != null && typeof settings.ticketLogo !== 'string') {
     await db.settings.update('main', { ticketLogo: await toStoredImage(settings.ticketLogo) })
   }
+  if (settings?.logoLight != null && typeof settings.logoLight !== 'string') {
+    await db.settings.update('main', { logoLight: await toStoredImage(settings.logoLight) })
+  }
 }

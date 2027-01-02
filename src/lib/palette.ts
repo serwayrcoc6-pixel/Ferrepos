@@ -74,3 +74,25 @@ export function applyTheme(theme: ThemeMode | undefined): void {
   currentTheme = theme
   paint()
 }
+
+const THEME_KEY = 'ferrepos-theme'
+
+export function isThemeMode(value: unknown): value is ThemeMode {
+  return value === 'light' || value === 'dark' || value === 'auto' || value === 'system'
+}
+
+export function readStoredTheme(userId?: number): ThemeMode | undefined {
+  if (!userId || typeof localStorage === 'undefined') return undefined
+  const value = localStorage.getItem(`${THEME_KEY}-${userId}`)
+  return isThemeMode(value) ? value : undefined
+}
+
+export function writeStoredTheme(userId: number | undefined, theme: ThemeMode | null | undefined): void {
+  if (!userId || typeof localStorage === 'undefined') return
+  if (!theme) localStorage.removeItem(`${THEME_KEY}-${userId}`)
+  else localStorage.setItem(`${THEME_KEY}-${userId}`, theme)
+}
+
+export function preferredTheme(userId: number | undefined, userTheme: ThemeMode | undefined, storeTheme: ThemeMode | undefined): ThemeMode | undefined {
+  return readStoredTheme(userId) ?? userTheme ?? storeTheme
+}

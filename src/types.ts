@@ -1138,6 +1138,7 @@ export interface AppSettings {
   taxMode: TaxMode
   palette: PaletteId
   logo?: StoredImage
+  logoLight?: StoredImage
   ticketLogo?: StoredImage
   loyaltySpendStep: number
   loyaltyPointsPerStep: number

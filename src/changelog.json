@@ -1,12 +1,12 @@
 {
-  "version": "0.1.61",
-  "appVersion": "0061",
+  "version": "0.1.62",
+  "appVersion": "0062",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "El ticket de crédito y el comprobante de abono muestran en negrita el número de cuota y la fecha de pago.",
-    "El Cambio del carrito en Punto de Venta se ve más grande y con mayor contraste.",
-    "La nómina permite reglas de vacaciones por días trabajados o meses cumplidos, y el bono por ventas se puede pagar cada mes, a fin de año o en una fecha específica.",
-    "El empleado puede confirmar en Mis Nóminas y Pagos que recibió su pago, y el administrador ve esa confirmación.",
-    "Mi cuenta → Perfil queda organizado en Datos personales y Tema, y Seguridad y Acceso."
+    "Mi cuenta muestra primero la foto, el nombre, el usuario, el rol y el correo; las pestañas quedan en medio y los bloques de Perfil abren cerrados.",
+    "El tema Claro, Oscuro o Automático se guarda como preferencia del usuario y ya no se revierte al sincronizar la configuración.",
+    "Configuración respeta los permisos de Cambiar configuración y de cada pestaña asignados en Roles y Usuarios.",
+    "El modo claro usa textos más oscuros y bordes más definidos para leerse mejor en el mostrador.",
+    "Puedes cargar un logotipo opcional para Modo Claro / Día; si no hay uno, se usa el logotipo principal."
   ]
 }
