@@ -1,6 +1,6 @@
 import { getDeviceId } from '../lib/deviceId'
+import { ensureEmployeeCloudTicket, readEmployeeTicket } from '../lib/employeeCloud'
 import { getNegocioId } from '../lib/negocio'
-import { readEmployeeTicket } from '../lib/employeeCloud'
 import { getSupabase } from '../lib/supabase'
 import { missingCloudColumn, sanitizeCloudPayload, stripMissingCloudColumn } from './cloudColumns'
 
@@ -38,6 +38,14 @@ function rememberUnsupportedConflict(table: string, onConflict: string): void {
   unsupportedConflicts.set(table, current)
 }
 
+export async function hasRealSupabaseAuthUser(): Promise<boolean> {
+  const supabase = getSupabase()
+  if (!supabase) return false
+  const session = await supabase.auth.getSession()
+  const user = session.data.session?.user
+  return Boolean(user?.email) && !user?.is_anonymous
+}
+
 export async function stampTenant(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
   const negocioId = await getNegocioId()
   if (!negocioId) return payload
@@ -67,9 +75,8 @@ export async function writeCloudRow(
   if (current.id == null || current.id === '') delete current.id
   const conflicts = options.onConflict ?? ['negocio_id,local_id', 'local_id']
   let lastError: CloudError = null
-  const ticket = readEmployeeTicket()
-  const session = await supabase.auth.getSession()
-  const emailSession = Boolean(session.data.session?.user?.email) && !session.data.session?.user?.is_anonymous
+  const ownerSession = await hasRealSupabaseAuthUser()
+  const ticket = ownerSession ? readEmployeeTicket() : ensureEmployeeCloudTicket()
 
   const withoutDropped = (row: Record<string, unknown>) => {
     const next = { ...row }
@@ -78,13 +85,14 @@ export async function writeCloudRow(
   }
 
   const writeEmployeeRow = async () => {
-    if (!ticket) return null
+    const activeTicket = ticket ?? ensureEmployeeCloudTicket()
+    if (!activeTicket) return { data: null, error: { message: 'Falta la sesión del empleado para sincronizar.' } }
     const rpc = await supabase.rpc('push_negocio_row', {
       p_table: table,
       p_row: current,
-      p_identifier: ticket.identifier,
-      p_password: ticket.password,
-      p_pin: ticket.pin,
+      p_identifier: activeTicket.identifier,
+      p_password: activeTicket.password,
+      p_pin: activeTicket.pin,
     })
     if (!rpc.error) {
       const data = typeof rpc.data === 'string' ? JSON.parse(rpc.data) as Record<string, unknown> : rpc.data
@@ -93,7 +101,7 @@ export async function writeCloudRow(
     return { data: null, error: rpc.error }
   }
 
-  if (ticket && !emailSession) {
+  if (!ownerSession) {
     for (let attempt = 0; attempt < 24; attempt += 1) {
       current = withoutDropped(current)
       const written = await writeEmployeeRow()
@@ -169,10 +177,7 @@ export async function writeSaleCloud(payload: Record<string, unknown>): Promise<
   const localId = stamped.local_id
   const upserted = await writeCloudRow('sales', stamped, { onConflict: ['negocio_id,local_id'] })
   if (!upserted.error) return upserted
-  const ticket = readEmployeeTicket()
-  const session = await supabase.auth.getSession()
-  const emailSession = Boolean(session.data.session?.user?.email) && !session.data.session?.user?.is_anonymous
-  if (ticket && !emailSession) return upserted
+  if (!(await hasRealSupabaseAuthUser())) return upserted
   if (!isDuplicateKey(upserted.error) || localId == null) return upserted
   let query = supabase.from('sales').select('id').eq('local_id', localId as number)
   if (negocioId) query = query.eq('negocio_id', negocioId)
@@ -183,19 +188,14 @@ export async function writeSaleCloud(payload: Record<string, unknown>): Promise<
 }
 
 export async function employeeCloudWritesActive(): Promise<boolean> {
-  const ticket = readEmployeeTicket()
-  if (!ticket) return false
-  const supabase = getSupabase()
-  if (!supabase) return true
-  const session = await supabase.auth.getSession()
-  return !(session.data.session?.user?.email && !session.data.session.user.is_anonymous)
+  return !(await hasRealSupabaseAuthUser())
 }
 
 export async function deleteCloudRow(table: string, localId: number): Promise<void> {
   const supabase = getSupabase()
   if (!supabase) throw new Error('Supabase no está configurado.')
-  if (await employeeCloudWritesActive()) {
-    const ticket = readEmployeeTicket()
+  if (!(await hasRealSupabaseAuthUser())) {
+    const ticket = ensureEmployeeCloudTicket()
     if (!ticket) throw new Error('Falta la sesión del empleado para sincronizar.')
     const rpc = await supabase.rpc('delete_negocio_row', {
       p_table: table,

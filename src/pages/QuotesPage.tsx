@@ -20,6 +20,7 @@ import { saleReceiptDocument, saleTicketText } from '../lib/receiptDocs'
 import { printMode, pulseCashDrawer } from '../lib/printRules'
 import { opensDrawer } from '../lib/printer'
 import { saveTicketWidth, searchPosProducts } from '../db/operations'
+import { playPosSound } from '../lib/soundEffects'
 import { quoteDocument } from '../lib/premiumPdf'
 import { quoteCode, quoteDeliveryLabel } from '../lib/quoteShare'
 import { applyTax, effectiveTaxRate } from '../lib/tax'
@@ -180,6 +181,7 @@ export function QuotesPage() {
         freight: deliveryMode === 'delivery' ? freight.info : undefined,
         showTaxInPdf: showTax,
       })
+      playPosSound('quote')
       setLines([])
       setPriceMode('public')
       setPriceManual(false)

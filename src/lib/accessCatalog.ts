@@ -88,6 +88,7 @@ export const SETTINGS_TABS: SettingsTabDef[] = [
   { id: 'apariencia', label: 'Apariencia', permission: 'settingsApariencia' },
   { id: 'modulos', label: 'Módulos', permission: 'settingsModulos' },
   { id: 'archivo', label: 'Archivo histórico', permission: 'settingsArchivo' },
+  { id: 'sonidos', label: 'Sonidos y Alertas del POS', permission: 'settingsSonidos' },
 ]
 
 export const SETTINGS_TAB_PERMISSIONS = SETTINGS_TABS.map((tab) => tab.permission)

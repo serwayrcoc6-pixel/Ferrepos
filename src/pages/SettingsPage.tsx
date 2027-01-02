@@ -4,6 +4,7 @@ import { EmailSettingsPanel } from '../components/EmailSettingsPanel'
 import { SalesArchivePanel } from '../components/SalesArchivePanel'
 import { FolioSettingsPanel, type FolioPreview } from '../components/FolioSettingsPanel'
 import { MacroSettingsPanel } from '../components/MacroSettingsPanel'
+import { SoundSettingsPanel } from '../components/SoundSettingsPanel'
 import { PrinterWizard } from '../components/PrinterWizard'
 import { drawerReady } from '../lib/printer'
 import { StoreLogo } from '../components/StoreLogo'
@@ -274,7 +275,7 @@ export function SettingsPage() {
     syncStatus: 'pending',
   }
 
-  const wide = section === 'macros' || section === 'modulos' || section === 'correo' || section === 'archivo'
+  const wide = section === 'macros' || section === 'modulos' || section === 'correo' || section === 'archivo' || section === 'sonidos'
 
   return (
     <div className="space-y-5">
@@ -294,8 +295,8 @@ export function SettingsPage() {
 
       <div className={`grid gap-4 ${wide ? '' : 'xl:grid-cols-[1.1fr_0.9fr]'}`}>
         <section className="glass min-w-0 rounded-3xl p-5">
-          {session.can('adminEdit') ? null : <p className="mb-3 rounded-2xl bg-white/5 px-3 py-2 text-sm text-slate-400">Solo lectura: tu usuario no puede modificar la configuración.</p>}
-          <fieldset disabled={!session.can('adminEdit')} className="min-w-0">
+          {session.can('adminEdit') || section === 'sonidos' ? null : <p className="mb-3 rounded-2xl bg-white/5 px-3 py-2 text-sm text-slate-400">Solo lectura: tu usuario no puede modificar la configuración.</p>}
+          <fieldset disabled={!session.can('adminEdit') && section !== 'sonidos'} className="min-w-0">
           {section === 'negocio' ? (
             <div className="grid gap-3">
               <div className="flex items-center gap-3">
@@ -582,6 +583,14 @@ export function SettingsPage() {
 
           {section === 'archivo' && session.can('settingsArchivo') ? <SalesArchivePanel /> : null}
 
+          {section === 'sonidos' && session.can('settingsSonidos') ? (
+            <SoundSettingsPanel
+              sounds={form.sounds}
+              canConfigure={session.can('settingsSonidos') || session.can('adminEdit')}
+              onChange={(sounds) => setForm((current) => ({ ...current, sounds }))}
+            />
+          ) : null}
+
           {section === 'modulos' && session.can('settingsModulos') ? (
             <div className="grid gap-4">
               <div>
@@ -599,7 +608,7 @@ export function SettingsPage() {
 
           </fieldset>
           {error ? <p role="alert" className="mt-3 text-sm text-orange-300">{error}</p> : null}
-          {!session.can('adminEdit') || section === 'pos' || section === 'macros' || section === 'correo' || section === 'archivo' || (section === 'modulos' && !dirty) ? null : <button type="button" onClick={() => void handleSave()} className="mt-4 rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-semibold text-slate-950">Guardar configuración</button>}
+          {!session.can('adminEdit') || section === 'pos' || section === 'macros' || section === 'correo' || section === 'archivo' || section === 'sonidos' || (section === 'modulos' && !dirty) ? null : <button type="button" onClick={() => void handleSave()} className="mt-4 rounded-2xl bg-cyan-400 px-4 py-3 text-sm font-semibold text-slate-950">Guardar configuración</button>}
           {dirty ? <p className="mt-2 text-sm text-orange-300">Hay cambios sin guardar.</p> : null}
           {saved ? <p role="status" className="mt-2 text-sm text-cyan-200">Configuración guardada en este dispositivo.</p> : null}
         </section>

@@ -22,6 +22,7 @@ import { useSession } from '../context/SessionContext'
 import { purchaseDocument } from '../lib/premiumPdf'
 import { db, getOpenShift, getSettings } from '../db/database'
 import { paySupplier, registerPurchase, saveSupplier, saveTicketWidth } from '../db/operations'
+import { playPosSound } from '../lib/soundEffects'
 import { formatDateTime, stampForDate, toDateInput } from '../lib/dates'
 import { formatMoney, parseMoney, roundMoney } from '../lib/money'
 import {
@@ -197,6 +198,7 @@ export function PurchasesPage() {
           unitCost: parseMoney(line.unitCost),
         })),
       })
+      playPosSound('purchase')
       setLines([{ productId: '', qty: '1', unitCost: '' }])
       setLastPurchase(purchase)
       offerReceipt('Comprobante de compra', [

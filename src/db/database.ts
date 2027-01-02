@@ -4,6 +4,7 @@ import Dexie, { type Table } from 'dexie'
 import { DEFAULT_MODULES, DEFAULT_PDF, DEFAULT_TICKET } from '../types'
 import { DEFAULT_PRINT_RULES } from '../lib/printRules'
 import { normalizeSettings } from '../lib/settings'
+import { DEFAULT_SOUND_SETTINGS, rememberSoundSettings } from '../lib/soundEffects'
 import type {
   Warranty,
   Campaign,
@@ -78,6 +79,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoSync: true,
   lightPalette: 'snow',
   posStyle: 'classic',
+  sounds: { ...DEFAULT_SOUND_SETTINGS },
 }
 
 export class FerrePOSDatabase extends Dexie {
@@ -412,9 +414,15 @@ export async function getSettings(): Promise<AppSettings> {
   const current = await db.settings.get('main')
   rememberFolio(current)
   rememberWeightUnit(current)
-  if (current) return normalizeSettings(current)
+  if (current) {
+    const next = normalizeSettings(current)
+    rememberSoundSettings(next.sounds)
+    return next
+  }
   if (!Dexie.currentTransaction) await db.settings.put(DEFAULT_SETTINGS)
-  return normalizeSettings(DEFAULT_SETTINGS)
+  const fallback = normalizeSettings(DEFAULT_SETTINGS)
+  rememberSoundSettings(fallback.sounds)
+  return fallback
 }
 
 function shiftBelongsTo(shift: CashShift, userId: number, userName?: string): boolean {

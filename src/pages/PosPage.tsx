@@ -1,6 +1,6 @@
 import { productLabel } from '../lib/sizes'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Calculator, Camera, LayoutPanelLeft, Gift, History, Minus, PackageCheck, PauseCircle, Plus, Search, ShoppingBag, Store, Trash2, Truck, Zap } from 'lucide-react'
+import { Calculator, Camera, LayoutPanelLeft, Gift, History, Minus, PackageCheck, PauseCircle, Plus, Search, ShoppingBag, Store, Trash2, Truck, Volume2, VolumeX, Zap } from 'lucide-react'
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { BarcodeScanner } from '../components/BarcodeScanner'
 import { PosDialog, QuickCalculator, QuickCustomerDialog } from '../components/PosTools'
@@ -23,6 +23,7 @@ import { setPosActivity } from '../db/autoBackup'
 import { db, getOpenShift, getSettings } from '../db/database'
 import { COMMAND_EVENT, COMMANDS, describeStep, macroSettings, shortcutFor, takeQueuedCommand } from '../lib/macros'
 import { isCoarsePointer, useHidScanner } from '../lib/hidScanner'
+import { isDeviceSoundsMuted, playPosSound, setDeviceSoundsMuted } from '../lib/soundEffects'
 import { lineBaseQty, packAvailable } from '../db/catalog'
 import { checkout, comboLineId, comboStatus, holdCart, lastClosedShift, openShift, removeHeldCart, savePosStyle, saveTicketWidth, searchPosProducts } from '../db/operations'
 import { formatDateTime } from '../lib/dates'
@@ -103,6 +104,7 @@ export function PosPage() {
   const [cartOpen, setCartOpen] = useState(false)
   const [previousOpen, setPreviousOpen] = useState(false)
   const [scannerOpen, setScannerOpen] = useState(false)
+  const [deviceMuted, setDeviceMuted] = useState(() => isDeviceSoundsMuted())
   const [warehouseName, setWarehouseName] = useState('Principal')
   const [chosenDelivery, setDeliveryMode] = useState<DeliveryMode>('pickup')
   const [deliveryAt, setDeliveryAt] = useState('')
@@ -455,16 +457,26 @@ export function PosPage() {
     if (keyboard) {
       if (!term) return
       const chosen = exact ?? filtered[Math.min(pick, filtered.length - 1)]
-      if (chosen) addProduct(chosen, 'unit', searchQty)
-      else if (activeCombos.length) addCombo(activeCombos[0])
-      else setError(`No se encontró "${searchTerm.trim()}".`)
+      if (chosen) {
+        if (exact) playPosSound('scanOk')
+        addProduct(chosen, 'unit', searchQty)
+      } else if (activeCombos.length) addCombo(activeCombos[0])
+      else {
+        playPosSound('scanMiss')
+        setError(`No se encontró "${searchTerm.trim()}".`)
+      }
       return
     }
     if (exact) {
+      playPosSound('scanOk')
       addProduct(exact)
       return
     }
     if (filtered.length === 1) addProduct(filtered[0])
+    else if (term) {
+      playPosSound('scanMiss')
+      setError(`No se encontró "${searchTerm.trim()}".`)
+    }
   }
 
   const lineKey = (item: SaleLine) => `${item.productId}-${item.saleUnit ?? 'unit'}`
@@ -483,9 +495,11 @@ export function PosPage() {
       const exact = (products ?? []).find((product) => product.barcode.toLowerCase() === keypadValue.toLowerCase())
       const found = exact ?? (filtered.length === 1 ? filtered[0] : undefined)
       if (!found) {
+        playPosSound('scanMiss')
         setError(`No se encontró el código ${keypadValue}.`)
         return
       }
+      playPosSound('scanOk')
       addProduct(found)
       setKeypadValue('')
       return
@@ -596,6 +610,7 @@ export function PosPage() {
         downPayment: downActive ? { amount: downValue, method: downMethod } : undefined,
         creditOverridePin: creditOverridePin || undefined,
       })
+      playPosSound('sale')
       resetSale()
       setCartOpen(false)
       if (!settings) return
@@ -631,6 +646,7 @@ export function PosPage() {
     try {
       const expected = (await lastClosedShift(session.user?.id))?.leftForNext ?? 0
       await openShift(expected, session.user?.name ?? 'Cajero')
+      playPosSound('cashOpen')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo abrir la caja.')
     } finally {
@@ -805,8 +821,13 @@ export function PosPage() {
 
   useHidScanner((code) => {
     const exact = (products ?? []).find((product) => product.barcode.toLowerCase() === code.trim().toLowerCase())
-    if (exact) addProduct(exact)
-    else setError(`No se encontró el código ${code.trim()}.`)
+    if (exact) {
+      playPosSound('scanOk')
+      addProduct(exact)
+    } else {
+      playPosSound('scanMiss')
+      setError(`No se encontró el código ${code.trim()}.`)
+    }
   }, !scannerOpen && !ticket && !ticketAsk)
 
   async function quickHold() {
@@ -1623,6 +1644,20 @@ export function PosPage() {
               <option key={item.id} value={item.name}>{item.name}</option>
             ))}
           </select> : null}
+          <button
+            type="button"
+            aria-label={deviceMuted ? 'Activar sonidos en este dispositivo' : 'Silenciar sonidos en este dispositivo'}
+            title={deviceMuted ? 'Activar sonidos en este dispositivo' : 'Silenciar este dispositivo'}
+            onClick={() => {
+              const next = !deviceMuted
+              setDeviceSoundsMuted(next)
+              setDeviceMuted(next)
+            }}
+            className={toolButton}
+          >
+            {deviceMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            {deviceMuted ? 'Silencio' : 'Sonidos'}
+          </button>
           <CashDrawerButton className={toolButton} slot="pos-drawer-slot" />
           {session.can('sales') ? (
             <button type="button" onClick={() => setPreviousOpen(true)} className={toolButton}>
@@ -1985,8 +2020,11 @@ export function PosPage() {
       {scannerOpen ? <BarcodeScanner onScan={(code) => {
         setScannerOpen(false)
         const exact = (products ?? []).find((product) => product.barcode.toLowerCase() === code.trim().toLowerCase())
-        if (exact) addProduct(exact)
-        else {
+        if (exact) {
+          playPosSound('scanOk')
+          addProduct(exact)
+        } else {
+          playPosSound('scanMiss')
           setQuery(code.trim())
           setError(`No se encontró el código ${code.trim()}.`)
           keepSearchReady()

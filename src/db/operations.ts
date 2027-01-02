@@ -1284,12 +1284,29 @@ export async function deleteCombo(id: number): Promise<void> {
   await db.combos.delete(id)
 }
 
+export async function saveSoundSettings(sounds: AppSettings['sounds']): Promise<void> {
+  const actor = assertSignedIn()
+  if (!can(actor, 'settingsSonidos') && !(can(actor, 'settings') && can(actor, 'adminEdit'))) assertPermission('settingsSonidos')
+  const current = await getSettings()
+  const { normalizeSoundSettings, rememberSoundSettings } = await import('../lib/soundEffects')
+  const next = normalizeSoundSettings(sounds)
+  rememberSoundSettings(next)
+  await db.settings.put({ ...current, sounds: next })
+  const { markSettingsPendingSync } = await import('./cloudNotice')
+  await markSettingsPendingSync()
+  const { pushStoreSettings } = await import('./cloudPull')
+  void pushStoreSettings()
+}
+
 export async function saveStoreSettings(settings: AppSettings): Promise<void> {
   assertPermission('settings')
   assertPermission('adminEdit')
   if (settings.storePhone.trim() && !/^[\d\s()+.-]{5,25}$/.test(settings.storePhone.trim())) throw new Error('Revisa el teléfono del negocio.')
   const current = await getSettings()
-  await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), ticketLogo: await toStoredImage(settings.ticketLogo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, macros: current.macros })
+  const sounds = settings.sounds ?? current.sounds
+  const { rememberSoundSettings } = await import('../lib/soundEffects')
+  rememberSoundSettings(sounds)
+  await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), ticketLogo: await toStoredImage(settings.ticketLogo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, macros: current.macros, sounds })
   const { markSettingsPendingSync } = await import('./cloudNotice')
   await markSettingsPendingSync()
   const { pushStoreSettings } = await import('./cloudPull')

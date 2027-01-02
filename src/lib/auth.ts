@@ -90,7 +90,7 @@ export function idleLockMinutes(value: unknown): IdleLockMinutes {
   return value === 5 || value === 15 ? value : 0
 }
 
-export const PERMISSIONS_VERSION = 6
+export const PERMISSIONS_VERSION = 7
 
 const LEGACY: Permission[] = ['reports', 'pos', 'sales', 'cash', 'expenses', 'inventory', 'editPrices', 'purchases', 'clients', 'quotes', 'settings', 'users', 'profits']
 const V2_CHILDREN: Partial<Record<Permission, Permission[]>> = {
@@ -165,6 +165,7 @@ export function effectivePermissions(source: { permissions: Permission[]; permis
     }
     if (next.has('systemReset')) next.add('backups')
   }
+  if (version < 7 && next.has('settings')) next.add('settingsSonidos')
   return [...next].filter((item) => ALL_PERMISSIONS.includes(item))
 }
 

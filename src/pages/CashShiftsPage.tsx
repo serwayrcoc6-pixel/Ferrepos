@@ -12,6 +12,7 @@ import { useSession } from '../context/SessionContext'
 import { CashRegistersOverview } from '../components/CashRegistersOverview'
 import { db, getOpenShift, getSettings } from '../db/database'
 import { addCashExpense, addCashIncome, closeShift, lastClosedShift, openShift, saveTicketWidth, shiftCashSummary } from '../db/operations'
+import { playPosSound } from '../lib/soundEffects'
 import { formatDateTime } from '../lib/dates'
 import { formatMoney, parseMoney, roundMoney } from '../lib/money'
 import { ReceiptAskDialog } from '../components/ReceiptAskDialog'
@@ -80,6 +81,7 @@ export function CashShiftsPage() {
     setOpening(true)
     try {
       await openShift(openingValue, cashier, handoverReason)
+      playPosSound('cashOpen')
       setOpeningDraft(null)
       setHandoverReason('')
     } catch (err) {
@@ -144,6 +146,7 @@ export function CashShiftsPage() {
         closeMode,
         closeMode === 'leave_float' ? parseMoney(leftForNext) : 0,
       )
+      playPosSound('cashClose')
       setCountedCash('')
       setNote('')
       setLeftForNext('')

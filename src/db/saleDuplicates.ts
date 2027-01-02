@@ -62,8 +62,8 @@ export async function cleanupDuplicateSales(): Promise<number> {
   )
   const supabase = getSupabase()
   if (!supabase) return ids.length
-  const { employeeCloudWritesActive } = await import('./cloudWrite')
-  if (await employeeCloudWritesActive()) return ids.length
+  const { hasRealSupabaseAuthUser } = await import('./cloudWrite')
+  if (!(await hasRealSupabaseAuthUser())) return ids.length
   const negocioId = await getNegocioId()
   let query = supabase.from('sales').select('id, created_at, total, items, extra_data')
   if (negocioId) query = query.eq('negocio_id', negocioId)

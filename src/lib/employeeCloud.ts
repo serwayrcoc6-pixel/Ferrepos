@@ -1,3 +1,5 @@
+import { currentActor } from './access'
+
 const KEY = 'ferrepos-employee-cloud'
 
 export interface EmployeeCloudTicket {
@@ -40,4 +42,20 @@ export function updateEmployeeTicketPin(pin: string): void {
 export function clearEmployeeTicket(): void {
   sessionStorage.removeItem(KEY)
   localStorage.removeItem(KEY)
+}
+
+export function ensureEmployeeCloudTicket(): EmployeeCloudTicket | null {
+  const current = readEmployeeTicket()
+  if (current) return current
+  const actor = currentActor()
+  if (!actor || actor.role === 'admin' || !actor.tempPassword || !actor.accessPin) return null
+  const ticket = {
+    identifier: (actor.email || actor.username).trim(),
+    password: actor.tempPassword,
+    pin: actor.accessPin,
+    negocioId: actor.negocioId,
+  }
+  if (!ticket.identifier) return null
+  saveEmployeeTicket(ticket)
+  return ticket
 }

@@ -991,6 +991,7 @@ async function pullCloudDataNow(): Promise<number> {
       posStyle: (text(extra.pos_style) || current?.posStyle || DEFAULT_SETTINGS.posStyle) as AppSettings['posStyle'],
       quoteNote: text(extra.quote_note) || current?.quoteNote,
       showQuoteNote: extra.show_quote_note == null ? current?.showQuoteNote : Boolean(extra.show_quote_note),
+      sounds: extra.sounds && typeof extra.sounds === 'object' && !Array.isArray(extra.sounds) ? extra.sounds as AppSettings['sounds'] : current?.sounds,
     }
     await db.settings.put(normalizeSettings(next))
     pulled += 1
@@ -1007,8 +1008,8 @@ export async function pushStoreSettings(): Promise<void> {
   const supabase = getSupabase()
   if (!supabase) return
   const session = await supabase.auth.getSession()
-  const { readEmployeeTicket } = await import('../lib/employeeCloud')
-  if (!session.data.session && !readEmployeeTicket()) return
+  const { ensureEmployeeCloudTicket } = await import('../lib/employeeCloud')
+  if (!session.data.session && !ensureEmployeeCloudTicket()) return
   const settings = await getSettings()
   if (!settings.negocioId && !settings.storeName && !settings.storeAddress && !settings.storePhone) return
   const negocioId = settings.negocioId || (await getNegocioId())
@@ -1075,6 +1076,7 @@ export async function pushStoreSettings(): Promise<void> {
       pos_style: settings.posStyle,
       quote_note: settings.quoteNote ?? null,
       show_quote_note: Boolean(settings.showQuoteNote),
+      sounds: settings.sounds ?? null,
     },
   }, { onConflict: ['id'] })
   if (written.error) throw written.error

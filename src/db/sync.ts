@@ -239,7 +239,8 @@ async function pushQueueItem(itemId: number): Promise<void> {
     if (!employeeWrite && remote.data && delta !== 0) {
       const applied = await supabase.rpc('apply_stock_delta', { p_negocio: negocioId, p_barcode: product.barcode, p_delta: delta })
       if (applied.error && applied.error.code !== 'PGRST202' && !/could not find the function/i.test(applied.error.message)) {
-        await supabase.from('products').update({ stock: product.stock }).eq('id', remote.data.id)
+        const fallback = await writeCloudRow('products', { stock: product.stock }, { mode: 'update', match: { id: remote.data.id } })
+        if (fallback.error) throw fallback.error
       }
     }
     const remoteId = (typeof data?.id === 'string' ? data.id : undefined) ?? remote.data?.id ?? product.remoteId

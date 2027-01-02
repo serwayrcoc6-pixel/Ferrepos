@@ -1,9 +1,9 @@
 {
-  "version": "0.1.56",
-  "appVersion": "0056",
+  "version": "0.1.57",
+  "appVersion": "0057",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "La cuenta de administrador ya no se cae al abrir Caja o Resumen por una escritura dentro de la consulta en vivo de turnos.",
-    "El empleado sincroniza ventas, turnos, movimientos y productos por la función segura de la nube, sin el error de permisos 42501."
+    "La cuenta del empleado envía todas las escrituras a la nube por las funciones seguras, sin el aviso de permisos de sincronización.",
+    "El punto de venta reproduce sonidos de venta, compra, cotización, caja y escaneo, con control de volumen, prueba y silencio por dispositivo."
   ]
 }

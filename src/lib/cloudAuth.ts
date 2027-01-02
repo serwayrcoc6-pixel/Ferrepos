@@ -401,18 +401,21 @@ export async function registerNegocioMember(negocioId: string, email: string): P
   const supabase = getSupabase()
   if (!supabase) return
   const session = await supabase.auth.getSession()
-  const userId = session.data.session?.user.id
+  const user = session.data.session?.user
+  const userId = user?.id
   if (!userId) throw new Error('No hay sesión de Supabase para vincular el negocio.')
-  const member = await supabase.from('negocio_miembros').upsert({
-    user_id: userId,
-    negocio_id: negocioId,
-    email: email.trim().toLowerCase(),
-  }, { onConflict: 'user_id' })
-  if (member.error && member.error.code !== 'PGRST205' && member.error.code !== '42P01' && !/could not find the table/i.test(member.error.message)) {
-    const rpc = await supabase.rpc('register_negocio_member', { negocio: negocioId, correo: email.trim().toLowerCase() })
-    if (rpc.error && rpc.error.code !== 'PGRST202' && !/could not find the function/i.test(rpc.error.message)) {
-      throw new Error(member.error.message || rpc.error.message)
-    }
+  const ownerSession = Boolean(user?.email) && !user?.is_anonymous
+  if (ownerSession) {
+    const member = await supabase.from('negocio_miembros').upsert({
+      user_id: userId,
+      negocio_id: negocioId,
+      email: email.trim().toLowerCase(),
+    }, { onConflict: 'user_id' })
+    if (!member.error || member.error.code === 'PGRST205' || member.error.code === '42P01' || /could not find the table/i.test(member.error.message)) return
+  }
+  const rpc = await supabase.rpc('register_negocio_member', { negocio: negocioId, correo: email.trim().toLowerCase() })
+  if (rpc.error && rpc.error.code !== 'PGRST202' && !/could not find the function/i.test(rpc.error.message)) {
+    throw new Error(rpc.error.message || 'No se pudo vincular el negocio.')
   }
 }
 

@@ -1,6 +1,7 @@
 import { DEFAULT_MODULES, DEFAULT_PDF, DEFAULT_TICKET, type AppSettings, type FolioSettings, type MacroSettings } from '../types'
 import { DEFAULT_FOLIO } from './folio'
 import { DEFAULT_PRINT_RULES } from './printRules'
+import { DEFAULT_SOUND_SETTINGS, normalizeSoundSettings } from './soundEffects'
 
 const FALLBACK: AppSettings = {
   id: 'main',
@@ -41,6 +42,7 @@ const FALLBACK: AppSettings = {
   autoSync: true,
   lightPalette: 'snow',
   posStyle: 'classic',
+  sounds: { ...DEFAULT_SOUND_SETTINGS },
 }
 
 function asArray<T>(value: unknown, fallback: T[]): T[] {
@@ -102,5 +104,6 @@ export function normalizeSettings(current?: Partial<AppSettings> | null): AppSet
     creditRules: source.creditRules && typeof source.creditRules === 'object' && !Array.isArray(source.creditRules) ? source.creditRules : undefined,
     printer: source.printer && typeof source.printer === 'object' && !Array.isArray(source.printer) ? source.printer : undefined,
     syncSchedule: source.syncSchedule && typeof source.syncSchedule === 'object' && !Array.isArray(source.syncSchedule) ? source.syncSchedule : undefined,
+    sounds: normalizeSoundSettings(source.sounds),
   }
 }

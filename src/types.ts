@@ -256,6 +256,7 @@ export const PERMISSION_LABELS = {
   settingsApariencia: 'Apariencia',
   settingsModulos: 'Módulos',
   settingsArchivo: 'Archivo histórico',
+  settingsSonidos: 'Configurar sonidos del sistema',
   systemReset: 'Permitir vaciar/reiniciar datos del sistema',
 } as const
 
@@ -295,6 +296,7 @@ export const PERMISSION_HINTS: Partial<Record<Permission, string>> = {
   adminPay: 'Registrar abonos desde Crédito / Fiado y pagar nómina',
   adminExport: 'Descargar la lista de usuarios y comprobantes de nómina',
   payroll: 'Ver y gestionar la nómina de empleados',
+  settingsSonidos: 'Activa, silencia y prueba los sonidos del punto de venta',
   systemReset: 'Borra todos los datos de prueba. Solo el administrador principal puede concederlo.',
 }
 
@@ -316,7 +318,7 @@ export const PERMISSION_TREE: PermissionGroup[] = [
   { id: 'quotes', label: 'Cotizaciones', parent: 'quotes', children: ['quoteConvert'] },
   { id: 'reports', label: 'Reportes', parent: 'reports', children: ['reportCreate', 'reportEdit', 'reportDelete', 'reportPay', 'reportExport'], extra: ['reportSummary', 'reportSales', 'reportProfits', 'reportInvestment', 'reportPurchases', 'reportExpenses', 'reportInventory', 'marginsSummary'] },
   { id: 'admin', label: 'Administración', parent: 'adminView', children: ['adminCreate', 'adminEdit', 'adminDelete', 'adminPay', 'adminExport'], extra: ['users', 'partners', 'payroll', 'campaigns', 'creditSettings', 'freight', 'units', 'pdfDesign', 'backups', 'settings', 'systemReset'] },
-  { id: 'settingsTabs', label: 'Pestañas de Configuración', parent: 'settings', children: ['settingsNegocio', 'settingsMonedas', 'settingsPuntos', 'settingsTicket', 'settingsPos', 'settingsMacros', 'settingsCotizaciones', 'settingsCorreo', 'settingsApariencia', 'settingsModulos', 'settingsArchivo'] },
+  { id: 'settingsTabs', label: 'Pestañas de Configuración', parent: 'settings', children: ['settingsNegocio', 'settingsMonedas', 'settingsPuntos', 'settingsTicket', 'settingsPos', 'settingsMacros', 'settingsCotizaciones', 'settingsCorreo', 'settingsApariencia', 'settingsModulos', 'settingsArchivo', 'settingsSonidos'] },
 ]
 
 export const EMPLOYEE_PERMISSIONS: Permission[] = [
@@ -1120,6 +1122,17 @@ export interface AppSettings {
   backupContinuous: boolean
   backupOnExit: boolean
   posStyle: PosStyle
+  sounds?: SoundSettings
+}
+
+export interface SoundSettings {
+  enabled: boolean
+  volume: number
+  sales: boolean
+  purchases: boolean
+  quotes: boolean
+  cash: boolean
+  scan: boolean
 }
 
 export interface FolioSegment {
