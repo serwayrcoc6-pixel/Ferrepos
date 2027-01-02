@@ -103,7 +103,7 @@ export function AppShell() {
   const pending = useLiveQuery(() => countPendingNoticeUploads(), [], 0)
   const syncError = useLiveQuery(async () => (await db.syncQueue.filter((item) => Boolean(item.lastError)).first())?.lastError ?? '', [], '')
   const settings = useLiveQuery(() => getSettings())
-  const shift = useLiveQuery(() => getOpenShift())
+  const shift = useLiveQuery(() => getOpenShift(session.user?.id), [session.user?.id])
   const [syncMessage, setSyncMessage] = useState('')
   const [syncing, setSyncing] = useState(false)
   const [cloudAuthOpen, setCloudAuthOpen] = useState(false)

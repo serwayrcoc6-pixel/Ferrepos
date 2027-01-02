@@ -607,7 +607,7 @@ async function pushLocalSnapshot(): Promise<void> {
   for (const product of products) {
     if (!product.id) continue
     const photoPath = await uploadProductPhoto(product)
-    const { error } = await writeCloudRow('products', {
+    const written = await writeCloudRow('products', {
       ...productPayload(product),
       photo_path: photoPath,
       unit: product.unit ?? 'Unidad',
@@ -620,7 +620,12 @@ async function pushLocalSnapshot(): Promise<void> {
       weight: product.weight ?? null,
       weight_unit: product.weightUnit ?? null,
     }, { onConflict: ['negocio_id,barcode', 'barcode'] })
-    if (error) throw error
+    if (written.error) throw written.error
+    await db.products.update(product.id, {
+      syncStatus: 'synced',
+      pendienteSincronizar: false,
+      remoteId: typeof written.data?.id === 'string' ? written.data.id : product.remoteId,
+    })
   }
   const stocks = await db.warehouseStocks.toArray()
   for (const stock of stocks) {
@@ -756,6 +761,7 @@ async function pushLocalSnapshot(): Promise<void> {
     if (!shift.id) continue
     const { error } = await writeCloudRow('shifts', {
       local_id: shift.id,
+      user_id: shift.userId ?? null,
       status: shift.status,
       opened_at: new Date(shift.openedAt).toISOString(),
       closed_at: shift.closedAt ? new Date(shift.closedAt).toISOString() : null,
@@ -786,6 +792,7 @@ async function pushLocalSnapshot(): Promise<void> {
       },
     })
     if (error) throw error
+    await db.shifts.update(shift.id, { syncStatus: 'synced' })
   }
   const movements = await db.cashMovements.toArray()
   for (const movement of movements) {

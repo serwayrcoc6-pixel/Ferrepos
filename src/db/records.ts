@@ -73,8 +73,9 @@ export async function deleteSale(id: number): Promise<void> {
 export async function collectCod(kind: 'sale' | 'purchase', id: number, method: DownPaymentMethod): Promise<void> {
   const actor = kind === 'sale' ? assertPermission('salesPay') : assertAnyPermission('supplierPayments', 'purchaseCreate')
   if (!DOWN_PAYMENT_METHODS.includes(method)) throw new Error('Elige cómo se cobró el pedido.')
-  const shift = await db.shifts.where('status').equals('open').first()
-  if (kind === 'sale' && !shift?.id) throw new Error('Abre la caja para registrar el cobro.')
+  const { getOpenShift } = await import('./database')
+  const shift = await getOpenShift()
+  if (kind === 'sale' && !shift?.id) throw new Error('Abre tu caja para registrar el cobro.')
   const cod: CodInfo = { status: 'collected', method, collectedAt: Date.now(), collectedBy: actor.name, shiftId: shift?.id }
   if (kind === 'sale') {
     const sale = await db.sales.get(id)

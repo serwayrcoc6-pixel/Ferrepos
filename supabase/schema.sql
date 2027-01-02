@@ -448,6 +448,7 @@ create table if not exists public.shifts (
   closed_at timestamptz,
   opening_amount numeric(12,2) not null default 0,
   cashier text not null,
+  user_id bigint,
   opened_by text,
   closed_by text,
   counted_cash numeric(12,2),
@@ -847,6 +848,7 @@ alter table public.categories drop constraint if exists categories_local_id_key;
 alter table public.warehouses drop constraint if exists warehouses_local_id_key;
 alter table public.warehouse_stocks drop constraint if exists warehouse_stocks_local_id_key;
 alter table public.shifts drop constraint if exists shifts_local_id_key;
+alter table public.shifts add column if not exists user_id bigint;
 alter table public.cash_movements drop constraint if exists cash_movements_local_id_key;
 alter table public.purchases drop constraint if exists purchases_local_id_key;
 alter table public.stock_moves drop constraint if exists stock_moves_local_id_key;
@@ -1806,6 +1808,9 @@ declare
   v_saved jsonb;
   v_existing public.users%rowtype;
   v_incoming_extra jsonb;
+  v_id uuid;
+  v_set text;
+  v_exists boolean;
 begin
   if not (p_table = any(allowed)) then
     raise exception 'Tabla no permitida.';
@@ -1866,13 +1871,58 @@ begin
     end if;
     v_payload := v_payload || jsonb_build_object('extra_data', v_incoming_extra);
   end if;
-  if v_local_id is not null then
-    execute format('delete from public.%I where negocio_id = $1 and local_id = $2', p_table) using assigned, v_local_id;
+  v_id := null;
+  if nullif(btrim(coalesce(v_payload ->> 'id', '')), '') is not null then
+    begin
+      v_id := (v_payload ->> 'id')::uuid;
+    exception when invalid_text_representation then
+      v_id := null;
+    end;
   end if;
-  execute format(
-    'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1) returning to_jsonb(%I.*)',
-    p_table, p_table, p_table
-  ) into v_saved using v_payload;
+  if v_id is null and v_local_id is not null then
+    execute format('select id from public.%I where negocio_id = $1 and local_id = $2 limit 1', p_table)
+      into v_id using assigned, v_local_id;
+  end if;
+  if v_id is null and p_table = 'products' and nullif(v_payload ->> 'barcode', '') is not null then
+    select p.id into v_id
+    from public.products as p
+    where p.negocio_id = assigned and p.barcode = v_payload ->> 'barcode'
+    limit 1;
+  end if;
+  if v_id is null then
+    v_id := gen_random_uuid();
+  end if;
+  v_payload := jsonb_set(coalesce(v_payload, '{}'::jsonb), '{id}', to_jsonb(v_id), true);
+
+  execute format('select exists(select 1 from public.%I where id = $1)', p_table) into v_exists using v_id;
+  if v_exists then
+    select string_agg(format('%I = s.%I', c.column_name, c.column_name), ', ')
+      into v_set
+    from information_schema.columns as c
+    where c.table_schema = 'public'
+      and c.table_name = p_table
+      and c.column_name <> 'id';
+    execute format(
+      'update public.%I as t set %s from jsonb_populate_record(null::public.%I, $1) as s where t.id = $2 returning to_jsonb(t.*)',
+      p_table, v_set, p_table
+    ) into v_saved using v_payload, v_id;
+  elsif v_local_id is not null then
+    select string_agg(format('%I = excluded.%I', c.column_name, c.column_name), ', ')
+      into v_set
+    from information_schema.columns as c
+    where c.table_schema = 'public'
+      and c.table_name = p_table
+      and c.column_name <> 'id';
+    execute format(
+      'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1) on conflict (negocio_id, local_id) do update set %s returning to_jsonb(%I.*)',
+      p_table, p_table, v_set, p_table
+    ) into v_saved using v_payload;
+  else
+    execute format(
+      'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1) returning to_jsonb(%I.*)',
+      p_table, p_table, p_table
+    ) into v_saved using v_payload;
+  end if;
   return coalesce(v_saved, v_payload);
 end;
 $$;

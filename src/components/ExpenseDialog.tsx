@@ -28,7 +28,7 @@ const STEPS = ['Categoría', 'Detalle', 'Pago', 'Confirmar']
 
 export function ExpenseDialog({ locale, currency, onClose, onSaved }: { locale: string; currency: string; onClose: () => void; onSaved: (message: string) => void }) {
   const session = useSession()
-  const shift = useLiveQuery(() => getOpenShift())
+  const shift = useLiveQuery(() => getOpenShift(session.user?.id), [session.user?.id])
   const settings = useLiveQuery(() => getSettings())
   const [savedMove, setSavedMove] = useState<CashMovement | null>(null)
   const [askPrint, setAskPrint] = useState(false)

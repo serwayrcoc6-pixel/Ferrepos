@@ -9,6 +9,7 @@ import { CashDrawerButton } from '../components/CashDrawerButton'
 import { CashTicketModal } from '../components/CashTicketModal'
 import { HandoverAlerts } from '../components/HandoverAlerts'
 import { useSession } from '../context/SessionContext'
+import { CashRegistersOverview } from '../components/CashRegistersOverview'
 import { db, getOpenShift, getSettings } from '../db/database'
 import { addCashExpense, addCashIncome, closeShift, lastClosedShift, openShift, saveTicketWidth, shiftCashSummary } from '../db/operations'
 import { formatDateTime } from '../lib/dates'
@@ -23,9 +24,9 @@ import type { AppSettings, CashMovement, CashShift, ShiftCloseMode, TicketWidth 
 export function CashShiftsPage() {
   const session = useSession()
   const settings = useLiveQuery(() => getSettings())
-  const shift = useLiveQuery(() => getOpenShift())
+  const shift = useLiveQuery(() => getOpenShift(session.user?.id), [session.user?.id])
   const history = useLiveQuery(() => db.shifts.orderBy('openedAt').reverse().toArray(), [], [])
-  const lastClosed = useLiveQuery(async () => (await lastClosedShift()) ?? null)
+  const lastClosed = useLiveQuery(async () => (await lastClosedShift(session.user?.id)) ?? null, [session.user?.id])
   const movements = useLiveQuery(
     () => (shift?.id ? db.cashMovements.where('shiftId').equals(shift.id).reverse().toArray() : Promise.resolve([] as CashMovement[])),
     [shift?.id],
@@ -178,8 +179,14 @@ export function CashShiftsPage() {
     ['Salidas / Gastos', summary?.expensesTotal ?? 0],
     ['Devoluciones en efectivo', summary?.returnsTotal ?? 0],
   ]
+  const ownHistory = (history ?? []).filter((item) => {
+    if (session.admin) return true
+    if (item.userId && session.user?.id) return item.userId === session.user.id
+    const name = (session.user?.name ?? '').trim().toLowerCase()
+    return [item.cashier, item.openedBy, item.closedBy].some((value) => (value || '').trim().toLowerCase() === name)
+  })
   const movesPage = useShowMore(movements ?? [], 8)
-  const historyPage = useShowMore(history ?? [], 8)
+  const historyPage = useShowMore(ownHistory, 8)
 
   async function exportExcel() {
     if (!settings) return
@@ -191,7 +198,7 @@ export function CashShiftsPage() {
         { label: 'Fondo inicial', kind: 'money' }, { label: 'Efectivo', kind: 'money' }, { label: 'Tarjeta', kind: 'money' }, { label: 'Transferencia', kind: 'money' }, { label: 'Crédito', kind: 'money' },
         { label: 'Esperado', kind: 'money' }, { label: 'Contado', kind: 'money' }, { label: 'Diferencia', kind: 'money' },
       ],
-      rows: (history ?? []).map((row) => (row.status === 'open' && row.id === shift?.id && summary ? { ...row, ...summary } : row)).map((item) => [item.id ?? 0, item.status === 'open' ? 'Abierto' : 'Cerrado', item.openedAt, item.closedAt ?? null, item.openedBy || item.cashier, item.closedBy ?? '', item.openingAmount, item.cashSales ?? null, item.cardSales ?? null, item.transferSales ?? null, item.creditSales ?? null, item.expectedCash ?? null, item.countedCash ?? null, item.difference ?? null]),
+      rows: ownHistory.map((row) => (row.status === 'open' && row.id === shift?.id && summary ? { ...row, ...summary } : row)).map((item) => [item.id ?? 0, item.status === 'open' ? 'Abierto' : 'Cerrado', item.openedAt, item.closedAt ?? null, item.openedBy || item.cashier, item.closedBy ?? '', item.openingAmount, item.cashSales ?? null, item.cardSales ?? null, item.transferSales ?? null, item.creditSales ?? null, item.expectedCash ?? null, item.countedCash ?? null, item.difference ?? null]),
     }], settings, 'turnos-de-caja.xlsx')
   }
 
@@ -201,15 +208,17 @@ export function CashShiftsPage() {
         <div>
           <p className="text-xs uppercase tracking-[0.24em] text-cyan-300">Ventas</p>
           <h2 className="mt-1 text-3xl font-semibold">Caja y turnos</h2>
-          <p className="mt-1 text-sm text-slate-400">Abre el turno con un fondo inicial. Sin caja abierta, el POS no puede cobrar.</p>
+          <p className="mt-1 text-sm text-slate-400">Cada usuario abre y cierra su propia caja. Sin tu turno abierto, el POS no puede cobrar.</p>
         </div>
         <CashDrawerButton className="inline-flex items-center gap-2 rounded-2xl bg-white/10 px-4 py-3 text-sm font-medium hover:bg-white/15" />
       </div>
 
       <HandoverAlerts />
 
+      {session.admin ? <CashRegistersOverview settings={settings} /> : null}
+
       {!shift && !session.can('cashCreate') ? (
-        <section className="glass w-full rounded-3xl p-5 text-sm text-slate-400">La caja está cerrada. Tu usuario no tiene permiso para abrir turnos.</section>
+        <section className="glass w-full rounded-3xl p-5 text-sm text-slate-400">Tu caja está cerrada. Tu usuario no tiene permiso para abrir turnos.</section>
       ) : !shift ? (
         <section className="glass w-full rounded-3xl p-5">
           <h3 className="text-lg font-semibold">Abrir caja</h3>
@@ -246,7 +255,7 @@ export function CashShiftsPage() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           <section className="glass rounded-3xl p-5">
-            <h3 className="text-lg font-semibold">Turno abierto</h3>
+            <h3 className="text-lg font-semibold">Tu turno abierto</h3>
             <p className="mt-1 text-sm text-slate-400">
               Abrió: {shift.openedBy || shift.cashier} · {formatDateTime(shift.openedAt, locale)}
             </p>
@@ -340,9 +349,9 @@ export function CashShiftsPage() {
       <section className="glass rounded-3xl p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-semibold">Historial de turnos</h3>
-          {session.can('cashExport') ? <ExcelButton onExport={exportExcel} disabled={!settings || (history ?? []).length === 0} /> : null}
+          {session.can('cashExport') ? <ExcelButton onExport={exportExcel} disabled={!settings || ownHistory.length === 0} /> : null}
         </div>
-        {(history ?? []).length === 0 ? (
+        {ownHistory.length === 0 ? (
           <p className="text-sm text-slate-400">Todavía no hay turnos registrados.</p>
         ) : (
           <>
@@ -432,7 +441,7 @@ export function CashShiftsPage() {
             ) : (
               <>
                 <h3 className="mt-1 text-lg font-semibold">¿Seguro que quieres cerrar la caja?</h3>
-                <p className="mt-2 text-sm text-slate-400">El turno quedará cerrado y ya no se podrán registrar ventas en él.</p>
+                <p className="mt-2 text-sm text-slate-400">Se cierra solo tu caja. Los turnos de tus compañeros siguen abiertos.</p>
                 <div className="mt-5 flex gap-2">
                   <button type="button" onClick={() => setCloseStep(1)} className="flex-1 rounded-2xl bg-white/10 py-3 text-sm">Volver</button>
                   <button type="button" disabled={closing} onClick={() => void handleClose()} className="flex-1 rounded-2xl bg-red-600 py-3 text-sm font-semibold text-white disabled:opacity-60">Sí, cerrar caja</button>

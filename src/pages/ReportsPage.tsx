@@ -1,3 +1,4 @@
+import { CashRegistersOverview } from '../components/CashRegistersOverview'
 import { TaxCurrencyStrip } from '../components/TaxCurrencyStrip'
 import { taxCurrencyRows } from '../lib/taxCurrency'
 import { dualCurrencyOn, secondaryMoney } from '../lib/currency'
@@ -545,6 +546,8 @@ export function ReportsPage() {
           </Link>
         ))}
       </nav>
+
+      {session.admin || session.can('cash') ? <CashRegistersOverview settings={settings} /> : null}
 
       {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
       {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}

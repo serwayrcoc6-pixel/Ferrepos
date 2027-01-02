@@ -608,6 +608,7 @@ async function pullCloudDataNow(): Promise<number> {
       openedAt: stamp(row.opened_at),
       closedAt: row.closed_at ? stamp(row.closed_at) : undefined,
       openingAmount: num(row.opening_amount),
+      userId: row.user_id == null ? undefined : num(row.user_id) || undefined,
       cashier: text(row.cashier) || 'Caja',
       openedBy: text(row.opened_by) || undefined,
       closedBy: text(row.closed_by) || undefined,

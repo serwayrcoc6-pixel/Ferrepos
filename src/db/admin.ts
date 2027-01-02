@@ -1242,8 +1242,9 @@ export async function payCustomerCredit(customerId: number, amount: number, note
       syncStatus: 'pending',
     })
     await enqueueSync('credits', credit.id, 'upsert')
-    const openShift = await db.shifts.where('status').equals('open').first()
-    if (method === 'cash' && !openShift) throw new Error('Abre la caja para registrar un abono en efectivo.')
+    const { getOpenShift } = await import('./database')
+    const openShift = await getOpenShift()
+    if (method === 'cash' && !openShift) throw new Error('Abre tu caja para registrar un abono en efectivo.')
     const payment: CreditPayment = {
       customerId: customer.id,
       customerName: customer.name,

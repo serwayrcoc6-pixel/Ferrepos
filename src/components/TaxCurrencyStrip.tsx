@@ -12,13 +12,14 @@ import type { AppSettings } from '../types'
 
 export function TaxCurrencyStrip({ summary, settings, showNet }: { summary: ProfitSummary; settings: AppSettings | undefined; showNet: boolean }) {
   const rows = taxCurrencyRows(summary, settings, showNet)
-  const canCash = useSession().can('cash')
+  const session = useSession()
+  const canCash = session.can('cash')
   const cash = useLiveQuery(async () => {
     if (!canCash) return null
-    const shift = await getOpenShift()
+    const shift = await getOpenShift(session.user?.id)
     if (!shift?.id) return null
     return { cashier: shift.openedBy || shift.cashier, ...(await shiftCashSummary(shift.id)) }
-  }, [canCash])
+  }, [canCash, session.user?.id])
   const money = (value: number) => formatMoney(value, settings?.locale ?? 'es-MX', settings?.currency ?? 'MXN')
   if (!rows.length && !canCash) return null
   return (

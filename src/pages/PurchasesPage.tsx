@@ -66,7 +66,7 @@ export function PurchasesPage() {
   const [lines, setLines] = useState<DraftLine[]>([{ productId: '', qty: '1', unitCost: '' }])
   const [payAmount, setPayAmount] = useState('')
   const [paySupplierId, setPaySupplierId] = useState('')
-  const shift = useLiveQuery(() => getOpenShift())
+  const shift = useLiveQuery(() => getOpenShift(session.user?.id), [session.user?.id])
   const [payMethod, setPayMethod] = useState<SupplierPayMethod>('cash')
   const [payDate, setPayDate] = useState(() => toDateInput(Date.now()))
   const [payNote, setPayNote] = useState('')

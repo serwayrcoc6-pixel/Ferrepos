@@ -597,6 +597,7 @@ export const REFUND_LABELS: Record<Exclude<PaymentMethod, 'cod'>, string> = {
 
 export interface CashShift {
   id?: number
+  userId?: number
   status: ShiftStatus
   openedAt: number
   closedAt?: number

@@ -16,7 +16,7 @@ export function ReturnDialog({ sale, onClose, onDone }: { sale: Sale; onClose: (
   const session = useSession()
   const returns = useLiveQuery(() => db.returns.where('saleId').equals(sale.id ?? 0).toArray(), [sale.id], [])
   const settings = useLiveQuery(() => getSettings())
-  const shift = useLiveQuery(() => getOpenShift())
+  const shift = useLiveQuery(() => getOpenShift(session.user?.id), [session.user?.id])
   const customers = useLiveQuery(() => db.customers.orderBy('name').toArray(), [], [])
   const credits = useLiveQuery(() => db.credits.toArray(), [], [])
   const [qty, setQty] = useState<Record<string, string>>({})

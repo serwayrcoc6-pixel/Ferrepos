@@ -64,6 +64,7 @@ export async function writeCloudRow(
 
   const dropped = new Set<string>()
   let current = sanitizeCloudPayload(table, await stampTenant(payload))
+  if (current.id == null || current.id === '') delete current.id
   const conflicts = options.onConflict ?? ['negocio_id,local_id', 'local_id']
   let lastError: CloudError = null
   const ticket = readEmployeeTicket()
@@ -104,6 +105,7 @@ export async function writeCloudRow(
       const stripped = stripMissingCloudColumn(table, current, column)
       if (!stripped) return { data: null, error: lastError }
       current = withoutDropped(sanitizeCloudPayload(table, stripped))
+      if (current.id == null || current.id === '') delete current.id
     }
     return { data: null, error: lastError }
   }
@@ -143,6 +145,7 @@ export async function writeCloudRow(
     const stripped = stripMissingCloudColumn(table, current, column)
     if (!stripped) return { data: null, error: lastError }
     current = withoutDropped(sanitizeCloudPayload(table, stripped))
+    if (current.id == null || current.id === '') delete current.id
     if (column !== 'extra_data' && !dropped.has('extra_data')) {
       const extra = current.extra_data && typeof current.extra_data === 'object' ? { ...(current.extra_data as Record<string, unknown>) } : {}
       extra[column] = payload[column] ?? extra[column]

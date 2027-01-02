@@ -70,7 +70,7 @@ export function PosPage() {
   const stocks = useLiveQuery(() => db.warehouseStocks.toArray(), [], [])
   const customers = useLiveQuery(() => db.customers.orderBy('name').toArray(), [], [])
   const settings = useLiveQuery(() => getSettings())
-  const shift = useLiveQuery(() => getOpenShift())
+  const shift = useLiveQuery(() => getOpenShift(session.user?.id), [session.user?.id])
   const heldCarts = useLiveQuery(() => db.heldCarts.orderBy('createdAt').reverse().toArray(), [], [])
   const combos = useLiveQuery(() => db.combos.toArray(), [], [])
   const credits = useLiveQuery(() => db.credits.toArray(), [], [])
@@ -629,7 +629,7 @@ export function PosPage() {
     setOpeningCash(true)
     setError('')
     try {
-      const expected = (await lastClosedShift())?.leftForNext ?? 0
+      const expected = (await lastClosedShift(session.user?.id))?.leftForNext ?? 0
       await openShift(expected, session.user?.name ?? 'Cajero')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo abrir la caja.')
@@ -832,7 +832,7 @@ export function PosPage() {
   function quickCheckout(forceExact = false) {
     if (busy) return
     if (cart.length === 0) return warn('Agrega productos antes de cobrar.')
-    if (!shift) return warn('La caja está cerrada. Abre un turno para cobrar.')
+    if (!shift) return warn('Tu caja está cerrada. Abre tu turno para cobrar.')
     if (creditBlock) {
       setCartOpen(true)
       return warn(creditBlock)
@@ -1473,7 +1473,7 @@ export function PosPage() {
         {!shift ? (
           <div className="space-y-2">
             <p className="text-sm text-orange-300">
-              La caja está cerrada. Ábrela para cobrar.
+              Tu caja está cerrada. Ábrela para cobrar.
             </p>
             {session.can('cashCreate') ? (
               <button type="button" disabled={openingCash} onClick={() => void quickOpenCash()} className="w-full rounded-2xl bg-white/10 px-3 py-2 text-sm font-medium disabled:opacity-50">

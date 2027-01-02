@@ -363,6 +363,9 @@ export class FerrePOSDatabase extends Dexie {
       leaveRequests: '++id, userId, status, createdAt',
       campaigns: '++id, couponCode, endsAt, updatedAt',
     })
+    this.version(15).stores({
+      shifts: '++id, status, openedAt, closedAt, userId',
+    })
   }
 }
 
@@ -414,6 +417,30 @@ export async function getSettings(): Promise<AppSettings> {
   return normalizeSettings(DEFAULT_SETTINGS)
 }
 
-export async function getOpenShift(): Promise<CashShift | undefined> {
-  return db.shifts.where('status').equals('open').first()
+function shiftBelongsTo(shift: CashShift, userId: number, userName?: string): boolean {
+  if (shift.userId) return shift.userId === userId
+  const name = (userName ?? '').trim().toLowerCase()
+  if (!name) return false
+  return (shift.cashier || '').trim().toLowerCase() === name || (shift.openedBy || '').trim().toLowerCase() === name
+}
+
+export async function getOpenShift(userId?: number): Promise<CashShift | undefined> {
+  const { currentActor } = await import('../lib/access')
+  const actor = currentActor()
+  const id = userId ?? actor?.id
+  const open = await db.shifts.where('status').equals('open').toArray()
+  if (!id) return undefined
+  const own = open.find((shift) => shift.userId === id)
+  if (own) return own
+  const userName = actor?.id === id ? actor.name : (await db.users.get(id))?.name
+  const legacy = open.find((shift) => shiftBelongsTo(shift, id, userName))
+  if (legacy?.id && !legacy.userId) {
+    await db.shifts.update(legacy.id, { userId: id })
+    return { ...legacy, userId: id }
+  }
+  return legacy
+}
+
+export async function getOpenShifts(): Promise<CashShift[]> {
+  return db.shifts.where('status').equals('open').toArray()
 }

@@ -129,7 +129,7 @@ export async function payEmployee(input: { employeeId: number; payDate: string; 
     let shiftId = 0
     if (input.method === 'register') {
       const shift = await getOpenShift()
-      if (!shift?.id) throw new Error('No hay una caja abierta para pagar desde caja.')
+      if (!shift?.id) throw new Error('No hay una caja tuya abierta para pagar desde caja.')
       shiftId = shift.id
     }
     const id = await db.payrollPayments.add(payment)

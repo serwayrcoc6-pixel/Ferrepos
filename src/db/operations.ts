@@ -278,8 +278,8 @@ export async function checkout(input: CheckoutInput): Promise<Sale> {
     'rw',
     [db.products, db.sales, db.credits, db.shifts, db.customers, db.settings, db.syncQueue, db.warehouses, db.warehouseStocks, db.combos, db.quotes, db.returns, db.campaigns, db.meta, db.users, db.stockMoves, db.cashMovements],
     async () => {
-      const shift = await db.shifts.where('status').equals('open').first()
-      if (!shift?.id) throw new Error('Abre la caja antes de cobrar.')
+      const shift = await getOpenShift()
+      if (!shift?.id) throw new Error('Abre tu caja antes de cobrar.')
 
       if (input.quoteId) {
         const quote = await db.quotes.get(input.quoteId)
@@ -571,22 +571,33 @@ export async function checkout(input: CheckoutInput): Promise<Sale> {
   )
 }
 
-export async function lastClosedShift(): Promise<CashShift | undefined> {
+export async function lastClosedShift(userId?: number): Promise<CashShift | undefined> {
+  const { currentActor } = await import('../lib/access')
+  const actor = currentActor()
+  const actorId = userId ?? actor?.id
   const closed = await db.shifts.where('status').equals('closed').toArray()
-  return closed.sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))[0]
+  if (!actorId) return closed.sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))[0]
+  const userName = ((actor?.id === actorId ? actor.name : (await db.users.get(actorId))?.name) ?? '').trim().toLowerCase()
+  const own = closed.filter((shift) => {
+    if (shift.userId) return shift.userId === actorId
+    if (!userName) return false
+    return [shift.cashier, shift.openedBy, shift.closedBy].some((value) => (value || '').trim().toLowerCase() === userName)
+  })
+  return own.sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))[0]
 }
 
 export async function openShift(openingAmount: number, cashier: string, handoverReason?: string): Promise<CashShift> {
   const actor = assertPermission('cashCreate')
   if (openingAmount < 0) throw new Error('El monto inicial no puede ser negativo.')
-  const open = await getOpenShift()
-  if (open) throw new Error('Ya hay un turno abierto. Ciérralo antes de abrir otro.')
+  const open = await getOpenShift(actor.id)
+  if (open) throw new Error('Ya tienes un turno abierto. Ciérralo antes de abrir otro.')
   const amount = roundMoney(openingAmount)
-  const expected = (await lastClosedShift())?.leftForNext ?? 0
+  const expected = (await lastClosedShift(actor.id))?.leftForNext ?? 0
   const shortage = expected > 0 && amount < expected ? roundMoney(expected - amount) : 0
   const reason = handoverReason?.trim() || ''
 
   const shift: CashShift = {
+    userId: actor.id,
     status: 'open',
     openedAt: Date.now(),
     openingAmount: amount,
@@ -610,7 +621,7 @@ export async function reviewHandoverShortage(shiftId: number): Promise<void> {
 export async function addCashMovement(amount: number, concept: string, kind: 'in' | 'out'): Promise<CashMovement> {
   assertPermission('expenses')
   const shift = await getOpenShift()
-  if (!shift?.id) throw new Error(kind === 'in' ? 'Abre la caja para registrar una entrada.' : 'Abre la caja para registrar una salida de efectivo.')
+  if (!shift?.id) throw new Error(kind === 'in' ? 'Abre tu caja para registrar una entrada.' : 'Abre tu caja para registrar una salida de efectivo.')
   if (amount <= 0) throw new Error('El monto debe ser mayor a cero.')
   if (!concept.trim()) throw new Error(kind === 'in' ? 'Describe la entrada de dinero.' : 'Describe el gasto o la salida.')
   const movement: CashMovement = {
@@ -641,7 +652,7 @@ export async function registerExpense(input: {
   let shiftId = 0
   if (input.paymentMethod === 'register') {
     const shift = await getOpenShift()
-    if (!shift?.id) throw new Error('No hay una caja abierta para descontar este gasto.')
+    if (!shift?.id) throw new Error('No hay una caja tuya abierta para descontar este gasto.')
     shiftId = shift.id
   }
   const movement: CashMovement = {
@@ -739,8 +750,8 @@ export async function closeShift(
   leftForNext = 0,
 ): Promise<CashShift> {
   const actor = assertPermission('cashEdit')
-  const shift = await getOpenShift()
-  if (!shift?.id) throw new Error('No hay un turno abierto.')
+  const shift = await getOpenShift(actor.id)
+  if (!shift?.id) throw new Error('No hay un turno tuyo abierto.')
   if (countedCash < 0) throw new Error('El efectivo contado no puede ser negativo.')
   const keep = closeMode === 'withdraw_all' ? 0 : roundMoney(leftForNext)
   if (keep < 0) throw new Error('El fondo para el siguiente turno no puede ser negativo.')
@@ -798,8 +809,8 @@ export async function registerReturn(input: {
   if (refundMethod === 'credit' && creditKind !== 'points' && creditKind !== 'credit') throw new Error('Elige si el saldo a favor se entrega en puntos o en crédito.')
   if (creditKind === 'points' && !pointsRefundAvailable(settings)) throw new Error('El programa de puntos no está disponible para reembolsos.')
   return db.transaction('rw', [db.sales, db.products, db.returns, db.credits, db.customers, db.syncQueue, db.warehouses, db.warehouseStocks, db.settings, db.shifts, db.cashMovements, db.creditPayments, db.stockMoves, db.meta], async () => {
-    const shift = await db.shifts.where('status').equals('open').first()
-    if (!shift?.id) throw new Error(refundMethod === 'cash' ? 'Abre la caja para reembolsar en efectivo.' : 'Abre la caja para registrar una devolución.')
+    const shift = await getOpenShift()
+    if (!shift?.id) throw new Error(refundMethod === 'cash' ? 'Abre tu caja para reembolsar en efectivo.' : 'Abre tu caja para registrar una devolución.')
     const sale = await db.sales.get(input.saleId)
     if (!sale?.id) throw new Error('La venta ya no existe.')
     if (sale.cod?.status === 'pending') throw new Error('Esta venta sigue pendiente de cobro contra entrega. Cobra o anula el pedido antes de devolverlo.')
@@ -1053,8 +1064,8 @@ export async function registerPurchase(input: {
     const cashPart = payments.find((part) => part.method === 'cash')?.amount ?? 0
     let shiftId: number | undefined
     if (cashPart > 0) {
-      const shift = await db.shifts.where('status').equals('open').first()
-      if (!shift?.id) throw new Error('No hay una caja abierta para pagar en efectivo. Abre la caja o elige otro método de pago.')
+      const shift = await getOpenShift()
+      if (!shift?.id) throw new Error('No hay una caja tuya abierta para pagar en efectivo. Abre tu caja o elige otro método de pago.')
       shiftId = shift.id
     }
     const balance = credit ? roundMoney(total - initialPayment) : 0
@@ -1127,8 +1138,8 @@ export async function paySupplier(
     if (amount > supplier.balance) throw new Error('El abono supera el saldo pendiente.')
     let shiftId: number | undefined
     if (paymentMethod === 'cash') {
-      const shift = await db.shifts.where('status').equals('open').first()
-      if (!shift?.id) throw new Error('No hay una caja abierta para pagar en efectivo. Abre la caja o elige otro método de pago.')
+      const shift = await getOpenShift()
+      if (!shift?.id) throw new Error('No hay una caja tuya abierta para pagar en efectivo. Abre tu caja o elige otro método de pago.')
       shiftId = shift.id
     }
     let remaining = roundMoney(amount)

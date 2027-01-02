@@ -59,7 +59,7 @@ export function QuotesPage() {
   const quotes = useLiveQuery(() => db.quotes.orderBy('createdAt').reverse().toArray(), [], [])
   const customers = useLiveQuery(() => db.customers.orderBy('name').toArray(), [], [])
   const products = useLiveQuery(() => db.products.orderBy('name').toArray(), [], [])
-  const shift = useLiveQuery(() => getOpenShift())
+  const shift = useLiveQuery(() => getOpenShift(session.user?.id), [session.user?.id])
   const [customerId, setCustomerId] = useState('')
   const [customerOpen, setCustomerOpen] = useState(false)
   const [search, setSearch] = useState('')

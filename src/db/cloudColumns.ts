@@ -79,7 +79,7 @@ export const CLOUD_TABLE_COLUMNS: Record<string, readonly string[]> = {
     'paid_by', 'shift_id', 'created_at', ...TENANT_COLUMNS,
   ],
   shifts: [
-    'id', 'local_id', 'status', 'opened_at', 'closed_at', 'opening_amount', 'cashier', 'opened_by', 'closed_by',
+    'id', 'local_id', 'user_id', 'status', 'opened_at', 'closed_at', 'opening_amount', 'cashier', 'opened_by', 'closed_by',
     'counted_cash', 'expected_cash', 'difference', 'cash_sales', 'card_sales', 'transfer_sales', 'credit_sales',
     'customer_payments', 'cash_in_total', 'expenses_total', 'returns_total', 'sales_count', 'close_mode',
     'withdrawn_amount', 'left_for_next', 'note', ...TENANT_COLUMNS,
@@ -179,7 +179,7 @@ export function sanitizeCloudPayload(table: string, payload: Record<string, unkn
 
   for (const [key, value] of Object.entries(payload)) {
     if (value === undefined || key === 'extra_data') continue
-    if (key === 'id' && table !== 'settings' && table !== 'negocios') continue
+    if (key === 'id' && (value === null || value === '' || value === 'null' || (table !== 'settings' && table !== 'negocios'))) continue
     if (DEXIE_INTERNAL_KEYS.has(key)) continue
     if (allowed.has(key)) {
       next[key] = value

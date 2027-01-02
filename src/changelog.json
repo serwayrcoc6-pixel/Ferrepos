@@ -1,10 +1,10 @@
 {
-  "version": "0.1.54",
-  "appVersion": "0054",
+  "version": "0.1.55",
+  "appVersion": "0055",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "Roles y Permisos cubren cada menú lateral y cada pestaña de Configuración, y ocultan lo que el usuario no puede abrir.",
-    "En Usuarios la contraseña y el PIN se editan en un solo formulario, con Ver, Copiar y Enviar por correo.",
-    "El administrador puede ver la contraseña y el PIN vigentes de cada empleado desde cualquier dispositivo después de ejecutar el SQL 0054."
+    "La sincronización ya no intenta guardar productos ni otros registros con id vacío, y los cambios pendientes pueden volver a En línea.",
+    "Cada usuario abre, cobra y cierra su propia caja. El encabezado y Resumen muestran el turno y el efectivo de la caja activa.",
+    "El administrador puede ver cada caja por usuario y el filtro Todos los cajeros para el efectivo total del negocio."
   ]
 }
