@@ -48,7 +48,7 @@ import { applyPalette, applyTheme } from '../lib/palette'
 import { installPrintLayout } from '../lib/printer'
 import { hasCloudSession } from '../lib/cloudAuth'
 import { isSupabaseConfigured } from '../lib/supabase'
-import type { Permission } from '../types'
+import { APP_NAV, canOpenSettings } from '../lib/accessCatalog'
 import { AccountTabs, type AccountTab } from './AccountTabs'
 import { CloudAuthDialog } from './CloudAuthDialog'
 import { UserAvatar } from './ProfilePanel'
@@ -57,66 +57,42 @@ import { useStockAlerts } from '../hooks/useStockAlerts'
 import { StoreLogo } from './StoreLogo'
 import { UpdateBanner } from './UpdateBanner'
 
-const sections: {
-  title: string
-  links: { to: string; label: string; icon: typeof ShoppingCart; permission?: Permission; adminOnly?: boolean }[]
-}[] = [
-  {
-    title: 'Ventas',
-    links: [
-      { to: '/caja', label: 'Punto de venta', icon: ShoppingCart, permission: 'pos' },
-      { to: '/ventas', label: 'Ventas', icon: History, permission: 'sales' },
-      { to: '/cotizaciones', label: 'Cotizaciones', icon: FileText, permission: 'quotes' },
-      { to: '/entregas', label: 'Entregas por partes', icon: PackageCheck, permission: 'salesDeliveries' },
-      { to: '/devoluciones', label: 'Devoluciones y garantías', icon: ShieldCheck, permission: 'sales' },
-      { to: '/turnos', label: 'Caja y turnos', icon: Wallet, permission: 'cash' },
-    ],
-  },
-  {
-    title: 'Inventario',
-    links: [
-      { to: '/almacenes', label: 'Almacén', icon: Warehouse, permission: 'warehouses' },
-      { to: '/inventario', label: 'Productos', icon: Package, permission: 'inventory' },
-      { to: '/categorias', label: 'Categorías', icon: Tags, permission: 'categories' },
-      { to: '/vencimientos', label: 'Vencimientos', icon: CalendarClock, permission: 'inventory' },
-    ],
-  },
-  {
-    title: 'Compras',
-    links: [{ to: '/compras', label: 'Compras', icon: Truck, permission: 'purchases' }],
-  },
-  {
-    title: 'Clientes',
-    links: [{ to: '/clientes', label: 'Clientes', icon: UserRound, permission: 'clients' }],
-  },
-  {
-    title: 'Reportes',
-    links: [
-      { to: '/', label: 'Resumen', icon: LayoutDashboard, permission: 'reportSummary' },
-      { to: '/reportes/ventas', label: 'Ventas', icon: History, permission: 'reportSales' },
-      { to: '/reportes/ganancias', label: 'Ganancias', icon: LayoutDashboard, permission: 'reportProfits' },
-      { to: '/reportes/inversion', label: 'Inversión', icon: Landmark, permission: 'reportInvestment' },
-      { to: '/reportes/compras', label: 'Compras', icon: Truck, permission: 'reportPurchases' },
-      { to: '/reportes/gastos', label: 'Gastos', icon: Wallet, permission: 'reportExpenses' },
-      { to: '/reportes/inventario', label: 'Inventario', icon: Boxes, permission: 'reportInventory' },
-    ],
-  },
-  {
-    title: 'Administración',
-    links: [
-      { to: '/usuarios', label: 'Usuarios', icon: Users, permission: 'users' },
-      { to: '/socios', label: 'Socios', icon: Handshake, adminOnly: true },
-      { to: '/nomina', label: 'Nómina', icon: HandCoins, permission: 'payroll' },
-      { to: '/campanas', label: 'Publicidad y Campañas', icon: Megaphone, permission: 'campaigns' },
-      { to: '/creditos', label: 'Crédito / Fiado', icon: CreditCard, permission: 'creditSettings' },
-      { to: '/fletes', label: 'Fletes y Entregas', icon: Route, permission: 'freight' },
-      { to: '/unidades', label: 'Unidades de Medida', icon: Ruler, permission: 'units' },
-      { to: '/diseno-pdf', label: 'Diseño de PDF', icon: FileCog, permission: 'settings' },
-      { to: '/respaldos', label: 'Respaldo y Sincronización', icon: DatabaseBackup, adminOnly: true },
-      { to: '/configuracion', label: 'Configuración', icon: Settings, permission: 'settings' },
-    ],
-  },
-]
+const NAV_ICONS: Record<string, typeof ShoppingCart> = {
+  '/caja': ShoppingCart,
+  '/ventas': History,
+  '/cotizaciones': FileText,
+  '/entregas': PackageCheck,
+  '/devoluciones': ShieldCheck,
+  '/turnos': Wallet,
+  '/almacenes': Warehouse,
+  '/inventario': Package,
+  '/categorias': Tags,
+  '/vencimientos': CalendarClock,
+  '/compras': Truck,
+  '/clientes': UserRound,
+  '/': LayoutDashboard,
+  '/reportes/ventas': History,
+  '/reportes/ganancias': LayoutDashboard,
+  '/reportes/inversion': Landmark,
+  '/reportes/compras': Truck,
+  '/reportes/gastos': Wallet,
+  '/reportes/inventario': Boxes,
+  '/usuarios': Users,
+  '/socios': Handshake,
+  '/nomina': HandCoins,
+  '/campanas': Megaphone,
+  '/creditos': CreditCard,
+  '/fletes': Route,
+  '/unidades': Ruler,
+  '/diseno-pdf': FileCog,
+  '/respaldos': DatabaseBackup,
+  '/configuracion': Settings,
+}
+
+const sections = APP_NAV.map((section) => ({
+  title: section.title,
+  links: section.links.map((link) => ({ ...link, icon: NAV_ICONS[link.to] ?? LayoutDashboard })),
+}))
 
 export function AppShell() {
   const online = useOnline()
@@ -144,17 +120,11 @@ export function AppShell() {
         .map((section) => ({
           ...section,
           links: section.links.filter((link) => {
-            if (link.to === '/almacenes' && settings?.modules?.multiWarehouse === false) return false
-            if (link.to === '/vencimientos' && settings?.modules?.expirations === false) return false
-            if (link.to === '/cotizaciones' && settings?.modules?.quotes === false) return false
-            if (link.to === '/socios' && settings?.modules?.partners === false) return false
-            if (link.to === '/nomina' && settings?.modules?.payroll === false) return false
-            if (link.to === '/entregas' && settings?.modules?.partialDelivery === false) return false
-            if (link.to === '/devoluciones' && (settings?.modules?.returns === false || !(session.can('salesReturns') || session.can('salesWarranties')))) return false
-            if (link.to === '/respaldos') return session.admin || session.can('systemReset')
-            if (link.adminOnly) return session.admin
-            if (link.permission) return session.can(link.permission)
-            return true
+            if (link.module && settings?.modules?.[link.module] === false) return false
+            if (link.to === '/devoluciones' && !(session.can('salesReturns') || session.can('salesWarranties') || session.can('returns'))) return false
+            if (link.to === '/configuracion') return canOpenSettings(session.can)
+            if (link.to === '/respaldos') return session.can('backups') || session.can('systemReset')
+            return session.can(link.permission)
           }),
         }))
         .filter((section) => section.links.length > 0),

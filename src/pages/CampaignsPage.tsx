@@ -141,7 +141,7 @@ export function CampaignsPage() {
           {!ready ? (
             <p className="rounded-2xl bg-orange-500/10 px-4 py-3 text-sm text-orange-200">
               Para enviar campañas por correo, configura el envío de correo.{' '}
-              {session.admin ? <Link to="/configuracion?seccion=correo" className="underline">Ir a Correo y Notificaciones</Link> : 'Pide a un administrador que lo configure.'}
+              {session.can('settingsCorreo') ? <Link to="/configuracion?seccion=correo" className="underline">Ir a Correo y Notificaciones</Link> : 'Pide a un administrador que lo configure.'}
             </p>
           ) : settings?.email?.provider === 'emailjs' ? (
             <p className="rounded-2xl bg-white/5 px-4 py-3 text-sm text-slate-300">

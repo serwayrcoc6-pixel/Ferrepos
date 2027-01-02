@@ -25,20 +25,9 @@ import { DEFAULT_QUOTE_NOTE, quoteNoteText } from '../lib/quoteShare'
 import { applyTax, loyaltyEarned, pointsValidity } from '../lib/tax'
 import { PRINT_MODES, PRINT_OPERATIONS, printMode } from '../lib/printRules'
 import { DEFAULT_TICKET, POS_STYLES, type PosStyle, type AppSettings, type PrintMode, type ThemeMode, type ModuleFlags, type PaletteId, type Sale, type TaxMode, type TicketDesign, type TicketWidth } from '../types'
+import { SETTINGS_TABS } from '../lib/accessCatalog'
 
-const SECTIONS = [
-  { id: 'negocio', label: 'Negocio / Unidades' },
-  { id: 'monedas', label: 'Monedas e impuestos' },
-  { id: 'puntos', label: 'Puntos' },
-  { id: 'ticket', label: 'Ticket y Documentos' },
-  { id: 'pos', label: 'Punto de Venta' },
-  { id: 'macros', label: 'Comandos y Macros Rápidos' },
-  { id: 'cotizaciones', label: 'Cotizaciones' },
-  { id: 'correo', label: 'Correo y Notificaciones' },
-  { id: 'apariencia', label: 'Apariencia' },
-  { id: 'modulos', label: 'Módulos' },
-  { id: 'archivo', label: 'Archivo histórico' },
-] as const
+const SECTIONS = SETTINGS_TABS
 
 type SectionId = (typeof SECTIONS)[number]['id']
 
@@ -65,7 +54,7 @@ export function SettingsPage() {
   const [form, setForm] = useState<AppSettings>(DEFAULT_SETTINGS)
   const [section, setSection] = useState<SectionId>(() => {
     const requested = new URLSearchParams(window.location.search).get('seccion')
-    return requested === 'correo' || requested === 'archivo' ? requested : 'negocio'
+    return SETTINGS_TABS.some((tab) => tab.id === requested) ? requested as SectionId : 'negocio'
   })
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
@@ -104,6 +93,12 @@ export function SettingsPage() {
     })
     hydrated.current = true
   }, [settings])
+
+  const allowedSections = SECTIONS.filter((item) => session.can(item.permission) && (item.id !== 'puntos' || form.modules?.loyalty) && (item.id !== 'cotizaciones' || form.modules?.quotes))
+  useEffect(() => {
+    if (!allowedSections.length) return
+    if (!allowedSections.some((item) => item.id === section)) setSection(allowedSections[0].id)
+  }, [allowedSections, section])
 
   function markDirty() {
     setDirty(true)
@@ -290,7 +285,7 @@ export function SettingsPage() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {SECTIONS.filter((item) => ((item.id !== 'modulos' && item.id !== 'correo' && item.id !== 'archivo') || session.admin) && (item.id !== 'puntos' || form.modules?.loyalty) && (item.id !== 'cotizaciones' || form.modules?.quotes)).map((item) => (
+        {allowedSections.map((item) => (
           <button key={item.id} type="button" onClick={() => setSection(item.id)} className={`rounded-full px-3 py-2 text-sm ${section === item.id ? 'bg-cyan-400 text-slate-950' : 'bg-white/10'}`}>
             {item.label}
           </button>
@@ -424,7 +419,7 @@ export function SettingsPage() {
 
           {section === 'ticket' ? (
             <div className="grid gap-3">
-              {session.admin ? <FolioSettingsPanel onPreview={setFolioPreview} /> : null}
+              {session.can('settingsTicket') ? <FolioSettingsPanel onPreview={setFolioPreview} /> : null}
               <h3 className="font-semibold">Diseño de Ticket (80/58mm)</h3>
               <div className="flex items-center gap-3">
                 <StoreLogo logo={form.ticketLogo} name={form.storeName} className="h-16 w-16" fallback thermal />
@@ -544,7 +539,7 @@ export function SettingsPage() {
             </div>
           ) : null}
 
-          {section === 'correo' && session.admin ? <EmailSettingsPanel /> : null}
+          {section === 'correo' && session.can('settingsCorreo') ? <EmailSettingsPanel /> : null}
 
           {section === 'macros' ? <MacroSettingsPanel enabled={Boolean(form.modules?.macros)} onToggle={(value) => setModule('macros', value)} /> : null}
 
@@ -585,9 +580,9 @@ export function SettingsPage() {
             </div>
           ) : null}
 
-          {section === 'archivo' && session.admin ? <SalesArchivePanel /> : null}
+          {section === 'archivo' && session.can('settingsArchivo') ? <SalesArchivePanel /> : null}
 
-          {section === 'modulos' && session.admin ? (
+          {section === 'modulos' && session.can('settingsModulos') ? (
             <div className="grid gap-4">
               <div>
                 <h3 className="font-semibold">Módulos activables</h3>

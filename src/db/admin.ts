@@ -659,7 +659,7 @@ export async function changeOwnPassword(input: { currentPassword: string; passwo
     await db.users.update(current.id, {
       passwordHash: remoteHash,
       passwordSalt: 'bcrypt',
-      tempPassword: undefined,
+      tempPassword: clean,
       debeCambiarPassword: false,
       syncStatus: 'synced',
       pendienteSincronizar: false,
@@ -673,7 +673,7 @@ export async function changeOwnPassword(input: { currentPassword: string; passwo
   await db.users.update(current.id, {
     passwordSalt,
     passwordHash: await hashPin(clean, passwordSalt),
-    tempPassword: undefined,
+    tempPassword: clean,
     debeCambiarPassword: false,
     syncStatus: 'pending',
     pendienteSincronizar: true,
@@ -726,7 +726,40 @@ export async function updateOwnProfile(input: { name: string; currentPin: string
     next.accessPin = pin
   }
   await db.users.update(current.id, next)
-  if (input.newPin?.trim()) await enqueueSync('users', current.id, 'upsert')
+  if (input.newPin?.trim()) {
+    const pin = cleanAccessPin(input.newPin)
+    if (isSupabaseConfigured()) {
+      if (!navigator.onLine && !window.ferreposDesktop) {
+        throw new Error('Conéctate a internet para guardar el PIN nuevo en la nube.')
+      }
+      const { changeOwnEmployeePin } = await import('../lib/cloudAuth')
+      const { readEmployeeTicket, updateEmployeeTicketPin } = await import('../lib/employeeCloud')
+      const ticket = readEmployeeTicket()
+      const password = ticket?.password || current.tempPassword || ''
+      if (!password) throw new Error('Vuelve a iniciar sesión para guardar el PIN nuevo en la nube.')
+      const remote = await changeOwnEmployeePin({
+        identifier: current.email || current.username,
+        password,
+        pin: input.currentPin.trim(),
+        newPin: pin,
+      })
+      const remotePinHash = typeof remote.pin_hash === 'string' ? remote.pin_hash : ''
+      const { isBcryptHash } = await import('../lib/auth')
+      if (!isBcryptHash(remotePinHash) || !(await verifyPin(pin, 'bcrypt', remotePinHash))) {
+        throw new Error('La nube no confirmó el PIN nuevo.')
+      }
+      await db.users.update(current.id, {
+        pinHash: remotePinHash,
+        pinSalt: 'bcrypt',
+        accessPin: pin,
+        syncStatus: 'synced',
+        pendienteSincronizar: false,
+      })
+      if (ticket) updateEmployeeTicketPin(pin)
+      return
+    }
+    await enqueueSync('users', current.id, 'upsert')
+  }
 }
 
 export async function updateOwnPreferences(input: { photo?: StoredImage | null; theme?: ThemeMode | null; contact?: ContactInfo; name?: string; idleLockMinutes?: IdleLockMinutes }): Promise<void> {
@@ -812,7 +845,7 @@ export async function recoverPasswordWithCode(input: { login: string; code: stri
     ...local,
     passwordSalt,
     passwordHash: remoteHash || await hashPin(clean, passwordSalt),
-    tempPassword: undefined,
+    tempPassword: clean,
     debeCambiarPassword: false,
     syncStatus: remoteHash ? 'synced' : 'pending',
     pendienteSincronizar: !remoteHash,

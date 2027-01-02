@@ -98,7 +98,7 @@ export function useNotifications(): AppNotice[] {
         })
       }
     }
-    if (session.can('inventory') && settings.modules.expirations) {
+    if (session.can('expirations') && settings.modules.expirations) {
       const limit = startOfLocalDay(new Date(now)) + 30 * 86_400_000
       const soon = data.expiring.filter((product) => fromDateInput(product.expiresAt!) <= limit)
       if (soon.length) {
@@ -114,7 +114,7 @@ export function useNotifications(): AppNotice[] {
     if (data.warranties && settings.modules.returns && session.can('salesWarranties')) {
       notices.push({ id: `warranty-${data.warranties}`, kind: 'warranty', title: `${data.warranties} ${data.warranties === 1 ? 'garantía pendiente' : 'garantías pendientes'}`, detail: 'Revisa los reclamos de clientes.', to: '/devoluciones' })
     }
-    if (data.syncErrors.length && session.admin) {
+    if (data.syncErrors.length && (session.admin || session.can('backups'))) {
       const reason = data.syncErrors.find((item) => item.lastError)?.lastError
       notices.push({ id: `sync-${data.syncErrors.length}`, kind: 'sync', title: 'Error de sincronización', detail: reason || `${data.syncErrors.length} cambios no se pudieron enviar a la nube.`, to: '/respaldos' })
     }

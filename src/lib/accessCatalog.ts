@@ -1,0 +1,124 @@
+import { PERMISSION_TREE, type Permission, type PermissionGroup } from '../types'
+
+export interface NavLinkDef {
+  to: string
+  label: string
+  permission: Permission
+  module?: 'multiWarehouse' | 'expirations' | 'quotes' | 'partners' | 'payroll' | 'partialDelivery' | 'returns'
+}
+
+export interface NavSectionDef {
+  title: string
+  links: NavLinkDef[]
+}
+
+export interface SettingsTabDef {
+  id: string
+  label: string
+  permission: Permission
+}
+
+export const APP_NAV: NavSectionDef[] = [
+  {
+    title: 'Ventas',
+    links: [
+      { to: '/caja', label: 'Punto de venta', permission: 'pos' },
+      { to: '/ventas', label: 'Ventas', permission: 'sales' },
+      { to: '/cotizaciones', label: 'Cotizaciones', permission: 'quotes', module: 'quotes' },
+      { to: '/entregas', label: 'Entregas por partes', permission: 'salesDeliveries', module: 'partialDelivery' },
+      { to: '/devoluciones', label: 'Devoluciones y garantías', permission: 'returns', module: 'returns' },
+      { to: '/turnos', label: 'Caja y turnos', permission: 'cash' },
+    ],
+  },
+  {
+    title: 'Inventario',
+    links: [
+      { to: '/almacenes', label: 'Almacén', permission: 'warehouses', module: 'multiWarehouse' },
+      { to: '/inventario', label: 'Productos', permission: 'inventory' },
+      { to: '/categorias', label: 'Categorías', permission: 'categories' },
+      { to: '/vencimientos', label: 'Vencimientos', permission: 'expirations', module: 'expirations' },
+    ],
+  },
+  {
+    title: 'Compras',
+    links: [{ to: '/compras', label: 'Compras', permission: 'purchases' }],
+  },
+  {
+    title: 'Clientes',
+    links: [{ to: '/clientes', label: 'Clientes', permission: 'clients' }],
+  },
+  {
+    title: 'Reportes',
+    links: [
+      { to: '/', label: 'Resumen', permission: 'reportSummary' },
+      { to: '/reportes/ventas', label: 'Ventas', permission: 'reportSales' },
+      { to: '/reportes/ganancias', label: 'Ganancias', permission: 'reportProfits' },
+      { to: '/reportes/inversion', label: 'Inversión', permission: 'reportInvestment' },
+      { to: '/reportes/compras', label: 'Compras', permission: 'reportPurchases' },
+      { to: '/reportes/gastos', label: 'Gastos', permission: 'reportExpenses' },
+      { to: '/reportes/inventario', label: 'Inventario', permission: 'reportInventory' },
+    ],
+  },
+  {
+    title: 'Administración',
+    links: [
+      { to: '/usuarios', label: 'Usuarios', permission: 'users' },
+      { to: '/socios', label: 'Socios', permission: 'partners', module: 'partners' },
+      { to: '/nomina', label: 'Nómina', permission: 'payroll', module: 'payroll' },
+      { to: '/campanas', label: 'Publicidad y Campañas', permission: 'campaigns' },
+      { to: '/creditos', label: 'Crédito / Fiado', permission: 'creditSettings' },
+      { to: '/fletes', label: 'Fletes y Entregas', permission: 'freight' },
+      { to: '/unidades', label: 'Unidades de Medida', permission: 'units' },
+      { to: '/diseno-pdf', label: 'Diseño de PDF', permission: 'pdfDesign' },
+      { to: '/respaldos', label: 'Respaldo y Sincronización', permission: 'backups' },
+      { to: '/configuracion', label: 'Configuración', permission: 'settings' },
+    ],
+  },
+]
+
+export const SETTINGS_TABS: SettingsTabDef[] = [
+  { id: 'negocio', label: 'Negocio / Unidades', permission: 'settingsNegocio' },
+  { id: 'monedas', label: 'Monedas e impuestos', permission: 'settingsMonedas' },
+  { id: 'puntos', label: 'Puntos', permission: 'settingsPuntos' },
+  { id: 'ticket', label: 'Ticket y Documentos', permission: 'settingsTicket' },
+  { id: 'pos', label: 'Punto de Venta', permission: 'settingsPos' },
+  { id: 'macros', label: 'Comandos y Macros Rápidos', permission: 'settingsMacros' },
+  { id: 'cotizaciones', label: 'Cotizaciones', permission: 'settingsCotizaciones' },
+  { id: 'correo', label: 'Correo y Notificaciones', permission: 'settingsCorreo' },
+  { id: 'apariencia', label: 'Apariencia', permission: 'settingsApariencia' },
+  { id: 'modulos', label: 'Módulos', permission: 'settingsModulos' },
+  { id: 'archivo', label: 'Archivo histórico', permission: 'settingsArchivo' },
+]
+
+export const SETTINGS_TAB_PERMISSIONS = SETTINGS_TABS.map((tab) => tab.permission)
+
+export function canOpenSettings(can: (permission: Permission) => boolean): boolean {
+  return can('settings') || SETTINGS_TAB_PERMISSIONS.some((permission) => can(permission))
+}
+
+export function firstAllowedPath(can: (permission: Permission) => boolean): string {
+  for (const section of APP_NAV) {
+    for (const link of section.links) {
+      if (link.to === '/configuracion') {
+        if (canOpenSettings(can)) return link.to
+        continue
+      }
+      if (can(link.permission)) return link.to
+    }
+  }
+  return '/'
+}
+
+function groupMembers(group: PermissionGroup): Permission[] {
+  return [...(group.parent ? [group.parent] : []), ...group.children, ...(group.extra ?? [])]
+}
+
+export function permissionTreeWithCatalog(): PermissionGroup[] {
+  const known = new Set(PERMISSION_TREE.flatMap(groupMembers))
+  const missingNav = [...new Set(APP_NAV.flatMap((section) => section.links.map((link) => link.permission)))].filter((permission) => !known.has(permission))
+  const missingTabs = SETTINGS_TABS.map((tab) => tab.permission).filter((permission) => !known.has(permission))
+  const next = [...PERMISSION_TREE]
+  if (missingNav.length) next.push({ id: 'menu-auto', label: 'Menú lateral', children: missingNav })
+  if (missingTabs.length) next.push({ id: 'settings-auto', label: 'Pestañas de Configuración', parent: 'settings', children: missingTabs })
+  return next
+}

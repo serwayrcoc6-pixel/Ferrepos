@@ -31,6 +31,12 @@ export function updateEmployeeTicketPassword(password: string): void {
   saveEmployeeTicket({ ...current, password })
 }
 
+export function updateEmployeeTicketPin(pin: string): void {
+  const current = readEmployeeTicket()
+  if (!current || !pin) return
+  saveEmployeeTicket({ ...current, pin })
+}
+
 export function clearEmployeeTicket(): void {
   sessionStorage.removeItem(KEY)
   localStorage.removeItem(KEY)

@@ -150,8 +150,6 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
   const remotePinHash = text(row.pin_hash) || text(extra.pin_hash)
   const remotePinSalt = text(row.pin_salt) || text(extra.pin_salt)
   const remotePinLength = num(row.pin_length) || num(extra.pin_length)
-  const remoteTempPassword = text(extra.temp_password)
-  const remoteAccessPin = text(extra.access_pin)
   const remotePasswordSalt = pickCloudSecret(text(row.password_salt), text(extra.password_salt))
   const remotePasswordHash = pickCloudSecret(text(row.password_hash), text(extra.password_hash))
   const remotePinSaltPicked = pickCloudSecret(text(row.pin_salt), text(extra.pin_salt))
@@ -188,10 +186,8 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     pinLength: existing?.pinLength ?? (remotePinLength === 6 ? 6 : remotePinLength === 4 ? 4 : undefined),
     needsLocalPin: !(existing?.pinHash || remotePinHashPicked || remotePinHash),
     debeCambiarPassword,
-    tempPassword: pendingLocal
-      ? existing?.tempPassword
-      : (debeCambiarPassword ? (remoteTempPassword || existing?.tempPassword) : undefined),
-    accessPin: pendingLocal ? (existing?.accessPin || remoteAccessPin) : (remoteAccessPin || existing?.accessPin),
+    tempPassword: existing?.tempPassword,
+    accessPin: existing?.accessPin,
     deviceReady: existing?.deviceReady ?? false,
     role,
     roleId: row.role_id == null ? undefined : num(row.role_id),
@@ -276,8 +272,22 @@ async function pullCloudDataNow(): Promise<number> {
   let pulled = 0
   const users = await fetchTable('users')
   for (const row of users) {
+    const extra = extraDataOf(row)
+    if (extra.recoverable_password || extra.recoverable_pin || extra.temp_password || extra.access_pin) {
+      const cleaned = { ...extra }
+      delete cleaned.recoverable_password
+      delete cleaned.recoverable_pin
+      delete cleaned.temp_password
+      delete cleaned.access_pin
+      row.extra_data = cleaned
+    }
     const saved = await upsertCloudUser(row)
     if (saved) pulled += 1
+  }
+  const { currentActor } = await import('../lib/access')
+  if (currentActor()?.role === 'admin') {
+    const { fetchAdminUserCredentials } = await import('../lib/cloudAuth')
+    await fetchAdminUserCredentials().catch(() => undefined)
   }
 
   const products = await fetchTable('products')

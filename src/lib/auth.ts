@@ -1,6 +1,7 @@
 import { compare } from 'bcryptjs'
 import type { AppUser, Permission } from '../types'
 import { ALL_PERMISSIONS, PERMISSION_TREE } from '../types'
+import { SETTINGS_TAB_PERMISSIONS } from './accessCatalog'
 
 const PIN_ITERATIONS = 120_000
 
@@ -89,7 +90,7 @@ export function idleLockMinutes(value: unknown): IdleLockMinutes {
   return value === 5 || value === 15 ? value : 0
 }
 
-export const PERMISSIONS_VERSION = 5
+export const PERMISSIONS_VERSION = 6
 
 const LEGACY: Permission[] = ['reports', 'pos', 'sales', 'cash', 'expenses', 'inventory', 'editPrices', 'purchases', 'clients', 'quotes', 'settings', 'users', 'profits']
 const V2_CHILDREN: Partial<Record<Permission, Permission[]>> = {
@@ -154,6 +155,15 @@ export function effectivePermissions(source: { permissions: Permission[]; permis
   if (next.has('combos') && !next.has('editPrices')) next.delete('combos')
   if (ADMIN_SECTIONS.some((item) => next.has(item))) {
     for (const grant of ['adminView', 'adminCreate', 'adminEdit', 'adminDelete', 'adminExport'] as Permission[]) next.add(grant)
+  }
+  if (version < 6) {
+    if (next.has('sales') || next.has('salesReturns') || next.has('salesWarranties')) next.add('returns')
+    if (next.has('inventory')) next.add('expirations')
+    if (next.has('settings')) {
+      next.add('pdfDesign')
+      for (const tab of SETTINGS_TAB_PERMISSIONS) next.add(tab)
+    }
+    if (next.has('systemReset')) next.add('backups')
   }
   return [...next].filter((item) => ALL_PERMISSIONS.includes(item))
 }

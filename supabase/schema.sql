@@ -1628,7 +1628,8 @@ begin
           'password_salt', password_salt,
           'password_hash', password_hash,
           'pin_salt', pin_salt,
-          'pin_hash', pin_hash
+          'pin_hash', pin_hash,
+          'extra_data', coalesce(profile.extra_data, '{}'::jsonb) - 'temp_password' - 'access_pin' - 'recoverable_password' - 'recoverable_pin'
         );
     end if;
   end loop;
@@ -1764,6 +1765,15 @@ begin
   end if;
   profile := public.login_employee_profile(p_identifier, p_password, p_pin);
   assigned := nullif(profile ->> 'negocio_id', '')::uuid;
+  if p_table = 'users' then
+    select coalesce(jsonb_agg(
+      jsonb_set(to_jsonb(t) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt', '{extra_data}', public.strip_user_recoverable(t.extra_data))
+    ), '[]'::jsonb)
+    into result
+    from public.users as t
+    where t.negocio_id is null or t.negocio_id = assigned;
+    return coalesce(result, '[]'::jsonb);
+  end if;
   execute format(
     'select coalesce(jsonb_agg(to_jsonb(t)), ''[]''::jsonb) from public.%I t where t.negocio_id is null or t.negocio_id = $1',
     p_table
@@ -2321,6 +2331,14 @@ create table if not exists public.password_reset_challenges (
 
 alter table public.password_reset_challenges enable row level security;
 
+create or replace function public.strip_user_recoverable(p_extra jsonb)
+returns jsonb
+language sql
+immutable
+as $$
+  select coalesce(p_extra, '{}'::jsonb) - 'temp_password' - 'access_pin' - 'recoverable_password' - 'recoverable_pin';
+$$;
+
 create or replace function public.protect_user_login_secrets()
 returns trigger
 language plpgsql
@@ -2332,12 +2350,14 @@ begin
     new.password_salt := old.password_salt;
     new.pin_hash := old.pin_hash;
     new.pin_salt := old.pin_salt;
-    new.extra_data := (coalesce(new.extra_data, '{}'::jsonb) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt')
+    new.extra_data := public.strip_user_recoverable(coalesce(new.extra_data, '{}'::jsonb) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt')
       || jsonb_strip_nulls(jsonb_build_object(
         'password_hash', old.extra_data -> 'password_hash',
         'password_salt', old.extra_data -> 'password_salt',
         'pin_hash', old.extra_data -> 'pin_hash',
-        'pin_salt', old.extra_data -> 'pin_salt'
+        'pin_salt', old.extra_data -> 'pin_salt',
+        'recoverable_password', old.extra_data -> 'recoverable_password',
+        'recoverable_pin', old.extra_data -> 'recoverable_pin'
       ));
   end if;
   return new;
@@ -2479,6 +2499,9 @@ begin
     end;
   end loop;
 end $$;
+
+-- 0054: credenciales recuperables. El archivo supabase/0054-permissions-and-credentials.sql
+-- reemplaza estas funciones; si reaplicas el esquema completo, vuelve a ejecutar ese SQL.
 
 notify pgrst, 'reload schema';
 

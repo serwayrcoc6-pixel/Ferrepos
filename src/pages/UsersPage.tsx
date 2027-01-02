@@ -1,10 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { db, getSettings } from '../db/database'
 import { ExcelButton } from '../components/ExcelButton'
 import { downloadExcel } from '../lib/excel'
-import { deleteRole, deleteUser, resetUserPassword, resetUserPin, saveRole, saveUser } from '../db/admin'
-import { generateTempPassword } from '../lib/cloudAuth'
+import { deleteRole, deleteUser, saveRole, saveUser } from '../db/admin'
+import { fetchAdminUserCredentials } from '../lib/cloudAuth'
 import { copyText } from '../lib/clipboard'
 import { useShowMore } from '../components/ShowMore'
 import { PermissionTree } from '../components/PermissionTree'
@@ -47,13 +47,12 @@ export function UsersPage() {
   const [roleName, setRoleName] = useState('')
   const [rolePermissions, setRolePermissions] = useState<Permission[]>([...EMPLOYEE_PERMISSIONS])
   const [editingRoleId, setEditingRoleId] = useState<number | null>(null)
-  const [resetPin, setResetPin] = useState('')
   const [shownPin, setShownPin] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState(false)
   const [resetPassword, setResetPassword] = useState('')
-  const [resettingPassword, setResettingPassword] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
   const [showPin, setShowPin] = useState(false)
   const [customize, setCustomize] = useState(true)
   const [roleOpen, setRoleOpen] = useState(false)
@@ -76,44 +75,57 @@ export function UsersPage() {
     }], settings, 'usuarios.xlsx')
   }
 
+  useEffect(() => {
+    if (!session.admin) return
+    void fetchAdminUserCredentials().catch(() => undefined)
+  }, [session.admin])
+
   function startCreate() {
     setEditing(null)
     setForm(EMPTY)
     setCustomize(true)
-    setResetPin('')
     setShownPin('')
     setResetPassword('')
+    setShowPassword(false)
     setShowPin(false)
     setCopied(false)
     setError('')
   }
 
-  function startEdit(user: AppUser) {
-    setEditing(user)
+  async function startEdit(user: AppUser) {
+    let current = user
+    if (session.admin) {
+      try {
+        await fetchAdminUserCredentials()
+        current = (user.id ? await db.users.get(user.id) : undefined) ?? user
+      } catch {
+        current = user
+      }
+    }
+    setEditing(current)
     setCustomize(true)
     setForm({
-      name: user.name,
-      username: user.username,
+      name: current.name,
+      username: current.username,
       pin: '',
-      password: '',
-      phone: user.phone ?? '',
-      email: user.email ?? '',
-      address: user.address ?? '',
-      emailNotifications: Boolean(user.emailNotifications),
+      password: current.tempPassword ?? '',
+      phone: current.phone ?? '',
+      email: current.email ?? '',
+      address: current.address ?? '',
+      emailNotifications: Boolean(current.emailNotifications),
       mustChangePassword: false,
-      extraRoleIds: [...(user.extraRoleIds ?? [])],
-      role: user.role,
-      roleId: user.roleId ? String(user.roleId) : '',
-      permissions: user.role === 'admin' ? adminPermissions(user.id === primaryId || (user.permissions ?? []).includes(RESET_PERMISSION)) : [...effectivePermissions(user)],
-      active: user.active,
+      extraRoleIds: [...(current.extraRoleIds ?? [])],
+      role: current.role,
+      roleId: current.roleId ? String(current.roleId) : '',
+      permissions: current.role === 'admin' ? adminPermissions(current.id === primaryId || (current.permissions ?? []).includes(RESET_PERMISSION)) : [...effectivePermissions(current)],
+      active: current.active,
     })
-    setResetPin('')
-    setResetPassword(user.tempPassword ?? '')
-    setShownPin(user.accessPin ?? '')
+    setResetPassword(current.tempPassword ?? '')
+    setShownPin(current.accessPin ?? '')
+    setShowPassword(false)
     setShowPin(false)
     setCopied(false)
     setError('')
-    setNotice('')
   }
 
   async function handleSave() {
@@ -124,12 +136,13 @@ export function UsersPage() {
       return
     }
     try {
+      const passwordChanged = Boolean(form.password.trim()) && form.password.trim() !== (editing?.tempPassword || resetPassword)
       await saveUser({
         id: editing?.id,
         name: form.name,
         username: form.username,
         pin: form.pin,
-        password: form.password,
+        password: editing ? (passwordChanged ? form.password : '') : form.password,
         mustChangePassword: false,
         phone: form.phone,
         email: form.email,
@@ -141,41 +154,19 @@ export function UsersPage() {
         permissions: form.permissions,
         active: form.active,
       })
-      const createdPassword = form.password
-      const createdPin = form.pin
       const createdEmail = form.email
       if (editing?.id) {
         const saved = await db.users.get(editing.id)
-        if (saved) startEdit(saved)
+        if (saved) await startEdit(saved)
         setNotice('Usuario actualizado.')
       } else {
         const created = await db.users.where('username').equals(form.username.trim().toLowerCase()).first()
-        if (created) startEdit(created)
+        if (created) await startEdit(created)
         else startCreate()
-        setNotice(`Empleado creado. Contraseña: ${createdPassword}. PIN: ${createdPin}. Cópialos o envíalos a ${createdEmail}.`)
+        setNotice(`Empleado creado. Copia la contraseña y el PIN desde esta ficha o envíalos a ${createdEmail}.`)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar el usuario.')
-    }
-  }
-
-  async function handleReset() {
-    if (!editing?.id) return
-    setError('')
-    if (resetPin.length !== 4 && resetPin.length !== 6) {
-      setError('El PIN debe tener exactamente 4 o 6 dígitos.')
-      return
-    }
-    try {
-      await resetUserPin(editing.id, resetPin)
-      const saved = await db.users.get(editing.id)
-      if (saved) startEdit(saved)
-      setShownPin(resetPin)
-      setShowPin(true)
-      setResetPin('')
-      setNotice('PIN restablecido. Ya puedes verlo y copiarlo en esta ficha.')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo restablecer el PIN.')
     }
   }
 
@@ -187,38 +178,6 @@ export function UsersPage() {
       window.setTimeout(() => setCopied(false), 2000)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo copiar la contraseña.')
-    }
-  }
-
-  async function handleResetPassword() {
-    if (!editing?.id || resettingPassword) return
-    setError('')
-    setNotice('')
-    setResettingPassword(true)
-    try {
-      const result = await resetUserPassword(editing.id, {
-        onLocalSaved: async (password) => {
-          const saved = await db.users.get(editing.id!)
-          if (saved) startEdit(saved)
-          setResetPassword(password)
-          setForm((current) => ({ ...current, password, mustChangePassword: false }))
-        },
-      })
-      const saved = await db.users.get(editing.id)
-      if (saved) startEdit(saved)
-      setResetPassword(result.password)
-      setForm((current) => ({ ...current, password: result.password, mustChangePassword: false }))
-      await copyPassword(result.password)
-      setNotice(result.emailed
-        ? `Contraseña generada, subida a la nube y enviada a ${editing.email}. ¡Copiada!`
-        : `Contraseña generada y subida a la nube. Cópiala o envíala a ${editing.email || 'el empleado'}.`)
-    } catch (err) {
-      const saved = editing.id ? await db.users.get(editing.id) : undefined
-      if (saved) startEdit(saved)
-      if (saved?.tempPassword) setResetPassword(saved.tempPassword)
-      setError(err instanceof Error ? err.message : 'No se pudo restablecer la contraseña.')
-    } finally {
-      setResettingPassword(false)
     }
   }
 
@@ -274,7 +233,7 @@ export function UsersPage() {
           <ul className="space-y-2">
             {usersPage.page.map((user) => (
               <li key={user.id}>
-                <button type="button" onClick={() => startEdit(user)} className="flex w-full items-center justify-between rounded-2xl bg-white/5 px-3 py-3 text-left">
+                <button type="button" onClick={() => void startEdit(user)} className="flex w-full items-center justify-between rounded-2xl bg-white/5 px-3 py-3 text-left">
                   <div>
                     <p className="font-medium">{user.name}</p>
                     <p className="text-xs text-slate-400">
@@ -302,53 +261,38 @@ export function UsersPage() {
             <input disabled={locked} type="email" value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} className="field" placeholder="Correo electrónico" />
             <input disabled={locked || Boolean(editing)} readOnly={Boolean(editing)} value={form.username} onChange={(event) => setForm((current) => ({ ...current, username: event.target.value }))} className="field" placeholder="Nombre de usuario" />
             {editing ? <p className="text-xs text-slate-500">El nombre de usuario queda fijo después de crear la cuenta.</p> : null}
-            {!editing || (!editing.primaryAdmin && editing.id !== primaryId) ? (
-              <div className="grid gap-2 rounded-2xl bg-white/5 p-3">
-                <p className="text-sm font-medium">{editing ? 'Contraseña' : 'Contraseña inicial'}</p>
-                <input disabled={locked} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder={editing ? 'Nueva contraseña (opcional)' : 'Escribe o genera una contraseña'} autoComplete="new-password" />
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={locked || resettingPassword}
-                    onClick={() => {
-                      if (editing?.id) void handleResetPassword()
-                      else setForm((current) => ({ ...current, password: generateTempPassword(), mustChangePassword: false }))
-                    }}
-                    className="rounded-2xl bg-white/10 px-3 py-2 text-sm disabled:opacity-40"
-                  >
-                    {resettingPassword ? 'Guardando y subiendo...' : 'Generar contraseña'}
-                  </button>
-                  <button type="button" disabled={locked || !(form.password || resetPassword || editing?.tempPassword)} onClick={() => void copyPassword(form.password || resetPassword || editing?.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
-                  <a
-                    href={(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? `mailto:${encodeURIComponent(form.email || editing?.email || '')}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña: ${form.password || resetPassword || editing?.tempPassword || ''}\nEntra con tu correo o usuario, esta contraseña y tu PIN.`)}` : undefined}
-                    className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? '' : 'pointer-events-none opacity-40'}`}
-                  >
-                    Enviar por correo
-                  </a>
-                </div>
-                {(resetPassword || editing?.tempPassword) && !form.password ? (
-                  <p className="text-sm text-cyan-200">Contraseña actual para copiar: {resetPassword || editing?.tempPassword}</p>
-                ) : null}
+            <div className="grid gap-2 rounded-2xl bg-white/5 p-3">
+              <p className="text-sm font-medium">{editing ? 'Contraseña' : 'Contraseña inicial'}</p>
+              <div className="flex gap-2">
+                <input disabled={locked} type={showPassword ? 'text' : 'password'} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder={editing ? 'Contraseña actual o nueva' : 'Escribe la contraseña'} autoComplete="new-password" />
+                <button type="button" onClick={() => setShowPassword((open) => !open)} className="shrink-0 rounded-2xl bg-white/10 px-3 py-2 text-sm">{showPassword ? 'Ocultar' : 'Ver'}</button>
               </div>
-            ) : null}
-            {editing ? (
-              <div className="grid gap-2 rounded-2xl bg-white/5 p-3">
-                <p className="text-sm font-medium">PIN del empleado</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={!(form.password || resetPassword || editing?.tempPassword)} onClick={() => void copyPassword(form.password || resetPassword || editing?.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
+                <a
+                  href={(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? `mailto:${encodeURIComponent(form.email || editing?.email || '')}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña: ${form.password || resetPassword || editing?.tempPassword || ''}\nEntra con tu correo o usuario, esta contraseña y tu PIN.`)}` : undefined}
+                  className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? '' : 'pointer-events-none opacity-40'}`}
+                >
+                  Enviar por correo
+                </a>
+              </div>
+            </div>
+            <div className="grid gap-2 rounded-2xl bg-white/5 p-3">
+              <p className="text-sm font-medium">PIN</p>
+              {editing ? (
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm text-cyan-200">PIN: {shownPin || editing.accessPin ? (showPin ? (shownPin || editing.accessPin) : '••••') : 'No disponible'}</p>
+                  <p className="text-sm text-cyan-200">PIN: {shownPin || editing.accessPin ? (showPin ? (shownPin || editing.accessPin) : '••••') : 'Sin PIN visible todavía'}</p>
                   {shownPin || editing.accessPin ? (
                     <>
-                      <button type="button" onClick={() => setShowPin((open) => !open)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{showPin ? 'Ocultar' : 'Mostrar'}</button>
+                      <button type="button" onClick={() => setShowPin((open) => !open)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{showPin ? 'Ocultar' : 'Ver'}</button>
                       <button type="button" onClick={() => void copyPassword(shownPin || editing.accessPin || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">Copiar PIN</button>
                     </>
-                  ) : (
-                    <p className="text-xs text-slate-400">El PIN anterior no se guardó en claro. Restablécelo para verlo aquí.</p>
-                  )}
+                  ) : null}
                 </div>
-              </div>
-            ) : null}
-            <input disabled={locked} value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder={editing ? 'Nuevo PIN de 4 o 6 dígitos (opcional)' : 'PIN de acceso rápido (4 o 6 dígitos)'} inputMode="numeric" />
-            <p className="text-xs text-slate-400">El PIN puede tener exactamente 4 dígitos o exactamente 6 dígitos.</p>
+              ) : null}
+              <input disabled={locked} value={form.pin} onChange={(event) => setForm((current) => ({ ...current, pin: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder={editing ? 'Nuevo PIN de 4 o 6 dígitos (opcional)' : 'PIN de acceso rápido (4 o 6 dígitos)'} inputMode="numeric" />
+              <p className="text-xs text-slate-400">El PIN puede tener exactamente 4 dígitos o exactamente 6 dígitos.</p>
+            </div>
             <div className="grid gap-3 rounded-2xl bg-white/5 p-3">
               <p className="text-sm font-medium">Contacto</p>
               <div className="grid gap-3 sm:grid-cols-2">
@@ -440,17 +384,6 @@ export function UsersPage() {
                 </>
               ) : null}
             </div>
-            {editing && !editing.primaryAdmin && editing.id !== primaryId && session.admin ? (
-              <div className="rounded-2xl bg-white/5 p-3">
-                <p className="text-sm font-medium">Restablecer PIN</p>
-                <p className="mt-1 text-xs text-slate-400">Si el empleado olvidó el PIN, asigna uno nuevo. El valor actualizado queda visible en esta ficha, con opción de ocultarlo.</p>
-                <div className="mt-2 flex gap-2">
-                  <input value={resetPin} onChange={(event) => setResetPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="field" placeholder="PIN de 4 o 6 dígitos" inputMode="numeric" />
-                  <button type="button" onClick={() => void handleReset()} className="shrink-0 rounded-2xl bg-white/10 px-3 text-sm">Restablecer</button>
-                </div>
-                {shownPin || editing.accessPin ? <p className="mt-2 text-sm text-cyan-200">PIN actual: {showPin ? (shownPin || editing.accessPin) : '••••'}</p> : null}
-              </div>
-            ) : null}
             {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
             {notice ? <p role="status" className="text-sm text-cyan-200">{notice}</p> : null}
             {noAccess ? null : <button type="button" disabled={locked} onClick={() => void handleSave()} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">

@@ -36,35 +36,13 @@ import { SalesHistoryPage } from './pages/SalesHistoryPage'
 import { SharedQuotePage } from './pages/SharedQuotePage'
 import { SettingsPage } from './pages/SettingsPage'
 import { UsersPage } from './pages/UsersPage'
-import type { Permission } from './types'
+import { firstAllowedPath, SETTINGS_TAB_PERMISSIONS } from './lib/accessCatalog'
 
 function HomeRoute() {
   const session = useSession()
   if (session.can('reportSummary')) return <DashboardPage />
-  const fallback: { permission: Permission; to: string }[] = [
-    { permission: 'reportSales', to: '/reportes/ventas' },
-    { permission: 'reportProfits', to: '/reportes/ganancias' },
-    { permission: 'reportInvestment', to: '/reportes/inversion' },
-    { permission: 'reportPurchases', to: '/reportes/compras' },
-    { permission: 'reportExpenses', to: '/reportes/gastos' },
-    { permission: 'reportInventory', to: '/reportes/inventario' },
-    { permission: 'pos', to: '/caja' },
-    { permission: 'sales', to: '/ventas' },
-    { permission: 'cash', to: '/turnos' },
-    { permission: 'inventory', to: '/inventario' },
-    { permission: 'purchases', to: '/compras' },
-    { permission: 'clients', to: '/clientes' },
-    { permission: 'quotes', to: '/cotizaciones' },
-    { permission: 'settings', to: '/configuracion' },
-    { permission: 'users', to: '/usuarios' },
-    { permission: 'creditSettings', to: '/creditos' },
-    { permission: 'freight', to: '/fletes' },
-    { permission: 'units', to: '/unidades' },
-    { permission: 'payroll', to: '/nomina' },
-    { permission: 'systemReset', to: '/respaldos' },
-  ]
-  const next = fallback.find((item) => session.can(item.permission))
-  if (next) return <Navigate to={next.to} replace />
+  const next = firstAllowedPath(session.can)
+  if (next && next !== '/') return <Navigate to={next} replace />
   return (
     <div className="glass rounded-3xl p-6">
       <h2 className="text-xl font-semibold">Sin secciones asignadas</h2>
@@ -104,28 +82,28 @@ function ShieldedRoutes() {
           <Route path="reportes/:kind" element={<RequirePermission permission="reports"><ReportsPage /></RequirePermission>} />
           <Route path="caja" element={<RequirePermission permission="pos"><PosPage /></RequirePermission>} />
           <Route path="ventas" element={<RequirePermission permission="sales"><SalesHistoryPage /></RequirePermission>} />
-          <Route path="devoluciones" element={<RequirePermission permission="sales"><ModuleGate module="returns"><ReturnsPage /></ModuleGate></RequirePermission>} />
+          <Route path="devoluciones" element={<RequirePermission permission="returns"><ModuleGate module="returns"><ReturnsPage /></ModuleGate></RequirePermission>} />
           <Route path="entregas" element={<RequirePermission permission="salesDeliveries"><ModuleGate module="partialDelivery"><DeliveriesPage /></ModuleGate></RequirePermission>} />
           <Route path="turnos" element={<RequirePermission permission="cash"><CashShiftsPage /></RequirePermission>} />
           <Route path="inventario" element={<RequirePermission permission="inventory"><InventoryPage /></RequirePermission>} />
           <Route path="almacenes" element={<RequirePermission permission="warehouses"><ModuleGate module="multiWarehouse"><WarehousesPage /></ModuleGate></RequirePermission>} />
           <Route path="categorias" element={<RequirePermission permission="categories"><CategoriesPage /></RequirePermission>} />
-          <Route path="vencimientos" element={<RequirePermission permission="inventory"><ModuleGate module="expirations"><ExpirationsPage /></ModuleGate></RequirePermission>} />
+          <Route path="vencimientos" element={<RequirePermission permission="expirations"><ModuleGate module="expirations"><ExpirationsPage /></ModuleGate></RequirePermission>} />
           <Route path="compras" element={<RequirePermission permission="purchases"><PurchasesPage /></RequirePermission>} />
           <Route path="clientes" element={<RequirePermission permission="clients"><CustomersPage /></RequirePermission>} />
           <Route path="cotizaciones" element={<RequirePermission permission="quotes"><ModuleGate module="quotes"><QuotesPage /></ModuleGate></RequirePermission>} />
           <Route path="cotizacion/:id" element={<RequirePermission permission="quotes"><ModuleGate module="quotes"><SharedQuotePage /></ModuleGate></RequirePermission>} />
           <Route path="usuarios" element={<RequirePermission permission="users"><UsersPage /></RequirePermission>} />
-          <Route path="socios" element={<RequirePermission adminOnly><ModuleGate module="partners"><PartnersPage /></ModuleGate></RequirePermission>} />
+          <Route path="socios" element={<RequirePermission permission="partners"><ModuleGate module="partners"><PartnersPage /></ModuleGate></RequirePermission>} />
           <Route path="nomina" element={<RequirePermission permission="payroll"><ModuleGate module="payroll"><PayrollPage /></ModuleGate></RequirePermission>} />
           <Route path="campanas" element={<RequirePermission permission="campaigns"><CampaignsPage /></RequirePermission>} />
           <Route path="mi-cuenta" element={<ProfilePage />} />
           <Route path="creditos" element={<RequirePermission permission="creditSettings"><CreditSettingsPage /></RequirePermission>} />
           <Route path="fletes" element={<RequirePermission permission="freight"><FreightPage /></RequirePermission>} />
           <Route path="unidades" element={<RequirePermission permission="units"><UnitsPage /></RequirePermission>} />
-          <Route path="diseno-pdf" element={<RequirePermission permission="settings"><PdfDesignPage /></RequirePermission>} />
-          <Route path="respaldos" element={<RequirePermission adminOnly orPermission="systemReset"><BackupsPage /></RequirePermission>} />
-          <Route path="configuracion" element={<RequirePermission permission="settings"><SettingsPage /></RequirePermission>} />
+          <Route path="diseno-pdf" element={<RequirePermission permission="pdfDesign"><PdfDesignPage /></RequirePermission>} />
+          <Route path="respaldos" element={<RequirePermission permission="backups" orPermission="systemReset"><BackupsPage /></RequirePermission>} />
+          <Route path="configuracion" element={<RequirePermission anyOf={['settings', ...SETTINGS_TAB_PERMISSIONS]}><SettingsPage /></RequirePermission>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

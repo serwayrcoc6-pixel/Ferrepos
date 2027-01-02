@@ -1,7 +1,8 @@
 import { ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import { permissionParent, RESET_PERMISSION } from '../lib/auth'
-import { PERMISSION_HINTS, PERMISSION_LABELS, PERMISSION_TREE, type Permission, type PermissionGroup } from '../types'
+import { permissionTreeWithCatalog } from '../lib/accessCatalog'
+import { PERMISSION_HINTS, PERMISSION_LABELS, type Permission, type PermissionGroup } from '../types'
 
 function members(group: PermissionGroup): Permission[] {
   return [...(group.parent ? [group.parent] : []), ...group.children, ...(group.extra ?? [])]
@@ -21,6 +22,7 @@ export function PermissionTree({
   resetEditable?: boolean
 }) {
   const [open, setOpen] = useState<string[]>([])
+  const tree = permissionTreeWithCatalog()
   const has = (permission: Permission) => value.includes(permission)
 
   function toggleGroup(group: PermissionGroup, on: boolean) {
@@ -62,11 +64,11 @@ export function PermissionTree({
     <div className="space-y-1.5" role="group" aria-label={label}>
       <div className="flex items-center justify-between text-xs text-slate-400">
         <span>Permisos por módulo y acción</span>
-        <button type="button" className="text-cyan-200" onClick={() => setOpen(open.length ? [] : PERMISSION_TREE.map((group) => group.id))}>
+        <button type="button" className="text-cyan-200" onClick={() => setOpen(open.length ? [] : tree.map((group) => group.id))}>
           {open.length ? 'Contraer todo' : 'Desplegar todo'}
         </button>
       </div>
-      {PERMISSION_TREE.map((group) => {
+      {tree.map((group) => {
         const expanded = open.includes(group.id)
         const all = members(group).filter((item) => item !== RESET_PERMISSION || has(item))
         const count = all.filter(has).length

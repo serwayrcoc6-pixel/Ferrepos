@@ -76,7 +76,7 @@ export function SalesArchivePanel() {
   const selectedMonth = months.find((item) => item.month === month) ?? null
   const selectedDay = selectedMonth?.days.find((item) => item.day === day) ?? null
 
-  if (!session.admin) return null
+  if (!session.admin && !session.can('settingsArchivo')) return null
 
   async function run(label: string, task: () => Promise<void>) {
     setBusy(label)
