@@ -176,13 +176,13 @@ export function freightPlan(settings: AppSettings | undefined, choice: FreightCh
   return { zones, fleet, zone, vehicle, trips, rate, suggested, info }
 }
 
-export function defaultFreightChoice(settings?: AppSettings): FreightChoice {
+export function defaultFreightChoice(settings?: AppSettings, mode: FreightChoice['mode'] = 'trip'): FreightChoice {
   const zone = deliveryZones(settings).find((item) => item.active)
-  return { zoneId: zone?.id ?? '', vehicleId: '', mode: 'trip', manual: '' }
+  return { zoneId: zone?.id ?? '', vehicleId: '', mode, manual: '' }
 }
 
-export function choiceFromInfo(info: FreightInfo | undefined, fee: number | undefined, settings?: AppSettings): FreightChoice {
-  if (!info) return fee !== undefined ? { ...defaultFreightChoice(settings), zoneId: '', mode: 'manual', manual: String(fee) } : defaultFreightChoice(settings)
+export function choiceFromInfo(info: FreightInfo | undefined, fee: number | undefined, settings?: AppSettings, mode: FreightChoice['mode'] = 'trip'): FreightChoice {
+  if (!info) return fee !== undefined ? { ...defaultFreightChoice(settings, mode), zoneId: '', mode: 'manual', manual: String(fee) } : defaultFreightChoice(settings, mode)
   return { zoneId: info.zoneId ?? '', vehicleId: info.vehicleId ?? '', mode: info.mode, manual: fee !== undefined ? String(fee) : '' }
 }
 

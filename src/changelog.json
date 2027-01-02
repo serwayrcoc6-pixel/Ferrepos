@@ -1,9 +1,11 @@
 {
-  "version": "0.1.59",
-  "appVersion": "0059",
+  "version": "0.1.60",
+  "appVersion": "0060",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "Las zonas, vehículos y unidades de medida nuevas ya no desaparecen a los pocos segundos: se suben de inmediato y la descarga no pisa los registros locales pendientes.",
-    "En Configuración → Módulos puedes encender o apagar todos los menús del panel lateral, y ese cambio se sincroniza en todos los dispositivos del negocio."
+    "Diseño de PDF deja solo el logotipo principal a color; el logotipo térmico en blanco y negro queda únicamente en Ticket y Documentos.",
+    "El ticket muestra con claridad los puntos ganados y el saldo total actualizado después de la compra.",
+    "Si borras la referencia al pie del ticket, esa línea deja de aparecer.",
+    "Al activar Envío a domicilio en el Punto de Venta, el flete queda en Por zona y el cajero puede cambiarlo."
   ]
 }

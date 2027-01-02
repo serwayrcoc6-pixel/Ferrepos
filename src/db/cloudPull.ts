@@ -978,7 +978,11 @@ async function pullCloudDataNow(): Promise<number> {
       storePhone: text(remoteSettings.store_phone) || current?.storePhone || '',
       taxId: text(remoteSettings.tax_id) || current?.taxId || '',
       ticketWidth: num(remoteSettings.ticket_width, current?.ticketWidth ?? 80) === 58 ? 58 : 80,
-      ticketReference: text(remoteSettings.ticket_reference) || text(extra.ticket_reference) || current?.ticketReference || '',
+      ticketReference: settingsPending
+        ? (current?.ticketReference ?? '')
+        : (remoteSettings.ticket_reference == null && extra.ticket_reference == null
+          ? (current?.ticketReference ?? '')
+          : String(remoteSettings.ticket_reference ?? extra.ticket_reference ?? '')),
       ticketFooter: text(remoteSettings.ticket_footer) || current?.ticketFooter || DEFAULT_SETTINGS.ticketFooter,
       currency: text(remoteSettings.currency) || current?.currency || DEFAULT_SETTINGS.currency,
       locale: text(remoteSettings.locale) || current?.locale || DEFAULT_SETTINGS.locale,
@@ -1059,7 +1063,7 @@ export async function pushStoreSettings(): Promise<void> {
     store_phone: settings.storePhone || null,
     tax_id: settings.taxId || null,
     ticket_width: settings.ticketWidth,
-    ticket_reference: settings.ticketReference || null,
+    ticket_reference: settings.ticketReference ?? '',
     ticket_footer: settings.ticketFooter || null,
     currency: settings.currency,
     locale: settings.locale,
@@ -1097,7 +1101,7 @@ export async function pushStoreSettings(): Promise<void> {
     email: settings.email ?? {},
     macros: settings.macros ?? {},
     extra_data: {
-      ticket_reference: settings.ticketReference || null,
+      ticket_reference: settings.ticketReference ?? '',
       tax_only_with_tax_id: settings.taxOnlyWithTaxId,
       light_palette: settings.lightPalette ?? null,
       logo_path: logoPath,

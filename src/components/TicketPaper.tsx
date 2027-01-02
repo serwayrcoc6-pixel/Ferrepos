@@ -53,8 +53,8 @@ export function TicketPaper({ sale, settings, width, id }: { sale: Sale; setting
   const money = (value: number) => formatMoney(value, settings.locale, settings.currency)
   const showPoints = design.showPoints && settings.modules?.loyalty !== false && sale.customerName && (sale.pointsBalance != null || (sale.pointsEarned ?? 0) > 0)
   const validity = (sale.pointsBalance ?? 0) > 0 ? pointsValidity(sale.pointsValidDays, sale.pointsExpireAt, settings.locale) : ''
-  const reference = settings.ticketReference?.trim() ?? ''
-  const showReference = Boolean(reference) && (design.showPoints || !/punto/i.test(reference))
+  const reference = String(settings.ticketReference ?? '').trim()
+  const showReference = reference !== '' && (design.showPoints || !/punto/i.test(reference))
   const hideTax = !design.showTax && (sale.taxAmount ?? 0) > 0
   const shownSubtotal = hideTax && sale.taxMode !== 'included' ? sale.subtotal + (sale.taxAmount ?? 0) : sale.subtotal
   const secondary = saleSecondary(sale, settings)
@@ -111,7 +111,7 @@ export function TicketPaper({ sale, settings, width, id }: { sale: Sale; setting
         {design.showBarcode ? <BarcodeView value={ticketId} height={36} className="max-w-full" /> : null}
         {showPoints ? (
           <div>
-            <p className="font-semibold">Puntos: saldo {sale.pointsBalance ?? 0}{(sale.pointsEarned ?? 0) > 0 ? ` · ganados ${sale.pointsEarned}` : ''}</p>
+            <p className="font-semibold">Puntos ganados: +{sale.pointsEarned ?? 0} · Saldo total: {sale.pointsBalance ?? 0} pts</p>
             {validity ? <p>{validity}</p> : null}
           </div>
         ) : null}

@@ -234,6 +234,7 @@ export function SettingsPage() {
       await saveStoreSettings({
         ...form,
         id: 'main',
+        ticketReference: form.ticketReference ?? '',
         pdf: current.pdf,
         pdfByKind: current.pdfByKind,
         backupContinuous: current.backupContinuous,
@@ -464,7 +465,7 @@ export function SettingsPage() {
               </div>
               <p className="text-xs text-slate-400">80 mm es el rollo ancho de mostrador. 58 mm es el rollo angosto de impresoras portátiles. Lo que ves en la vista previa es exactamente lo que se imprime.</p>
               <Field label="Referencia al pie del ticket" help="Mensaje adicional que aparece únicamente al pie del ticket. Ejemplo: No olvides utilizar tus puntos, válidos por 90 días.">
-                <input value={form.ticketReference} onChange={(event) => patch({ ticketReference: event.target.value })} className="field" />
+                <input value={form.ticketReference ?? ''} onChange={(event) => patch({ ticketReference: event.target.value })} className="field" />
               </Field>
               <Field label="Pie del ticket" help="Mensaje final. Ejemplo: Gracias por su compra. Cambios con ticket en 7 días.">
                 <input value={form.ticketFooter} onChange={(event) => patch({ ticketFooter: event.target.value })} className="field" />

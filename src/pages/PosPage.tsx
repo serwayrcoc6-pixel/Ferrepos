@@ -218,7 +218,7 @@ export function PosPage() {
   const partialOn = Boolean(settings?.modules.partialDelivery)
   const codOn = Boolean(settings?.modules.cod)
   const label = (product: Product) => (settings?.modules.sizes !== false ? productLabel(product) : product.name)
-  const freight = useFreight(settings, cart, products ?? EMPTY_PRODUCTS)
+  const freight = useFreight(settings, cart, products ?? EMPTY_PRODUCTS, 'zone')
   const deliveryFee = deliveryMode === 'delivery' ? freight.fee : 0
   const storeCredit = selectedCustomer?.storeCredit ?? 0
   const useStoreCredit = storeCredit > 0 && creditFor === customerId
@@ -913,6 +913,7 @@ export function PosPage() {
         if (!deliveryOn) return warn('Los envíos no están disponibles.')
         setPartialDelivery(false)
         setDeliveryMode(deliveryMode === 'delivery' ? 'pickup' : 'delivery')
+        if (deliveryMode !== 'delivery') freight.reset()
         return
     }
   }
@@ -943,7 +944,7 @@ export function PosPage() {
         case 'product': addProduct(productMap.get(step.productId)!, 'unit', step.qty); break
         case 'customer': setCustomerId(String(step.customerId)); break
         case 'discount': setDiscountMode(step.mode); setDiscountValue(String(step.value)); break
-        case 'delivery': setPartialDelivery(false); setDeliveryMode(step.mode); break
+        case 'delivery': setPartialDelivery(false); setDeliveryMode(step.mode); if (step.mode === 'delivery') freight.reset(); break
         case 'payment':
           setPaymentMethod(step.method)
           if (step.method === 'cash') { setAmountPaid(''); exact = true }
@@ -1626,7 +1627,7 @@ export function PosPage() {
             Recogido en tienda
           </button>
           {deliveryOn ? (
-            <button type="button" onClick={() => { setDeliveryMode('delivery'); setPartialDelivery(false) }} aria-pressed={deliveryMode === 'delivery'} className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-center sm:flex-none sm:whitespace-nowrap sm:px-3 ${deliveryMode === 'delivery' ? 'bg-cyan-400 font-semibold text-slate-950' : ''}`}>
+            <button type="button" onClick={() => { setDeliveryMode('delivery'); setPartialDelivery(false); freight.reset() }} aria-pressed={deliveryMode === 'delivery'} className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-center sm:flex-none sm:whitespace-nowrap sm:px-3 ${deliveryMode === 'delivery' ? 'bg-cyan-400 font-semibold text-slate-950' : ''}`}>
               <Truck className="h-4 w-4 shrink-0" />
               Envío a domicilio
             </button>
@@ -1984,7 +1985,7 @@ export function PosPage() {
               <Store className="h-5 w-5 text-cyan-300" />Recogida
               <span className="text-xs font-normal text-slate-400">Sin costo de flete</span>
             </button>
-            <button type="button" onClick={() => { setDeliveryMode('delivery'); setQuoteDeliveryAsk(false) }} className="flex flex-col items-center gap-1 rounded-2xl bg-white/10 px-3 py-4 text-sm font-semibold hover:bg-white/15">
+            <button type="button" onClick={() => { setDeliveryMode('delivery'); freight.reset(); setQuoteDeliveryAsk(false) }} className="flex flex-col items-center gap-1 rounded-2xl bg-white/10 px-3 py-4 text-sm font-semibold hover:bg-white/15">
               <Truck className="h-5 w-5 text-cyan-300" />Envío
               <span className="text-xs font-normal text-slate-400">Suma {formatMoney(freight.fee, locale, currency)} de flete</span>
             </button>

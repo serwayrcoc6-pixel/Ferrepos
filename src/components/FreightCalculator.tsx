@@ -10,18 +10,18 @@ import { FREIGHT_MODE_LABELS, type AppSettings, type FreightInfo, type FreightMo
 
 type Line = Pick<SaleLine, 'productId' | 'qty' | 'saleUnit' | 'packSize' | 'components'>
 
-export function useFreight(settings: AppSettings | undefined, lines: Line[], products: Product[]) {
+export function useFreight(settings: AppSettings | undefined, lines: Line[], products: Product[], defaultMode: FreightMode = 'trip') {
   const [draft, setDraft] = useState<FreightChoice | null>(null)
-  const choice = draft ?? defaultFreightChoice(settings)
+  const choice = draft ?? defaultFreightChoice(settings, defaultMode)
   const map = useMemo(() => new Map(products.map((product) => [product.id, product])), [products])
   const { weightKg, missing } = cartWeight(lines, map, measureUnits(settings))
   const plan = freightPlan(settings, choice, weightKg)
   const fee = choice.mode === 'manual' ? roundMoney(Math.max(0, parseMoney(choice.manual))) : plan.suggested
   const reset = useCallback(() => setDraft(null), [])
   const load = useCallback((info: FreightInfo | undefined, previous?: number, keepFee = false) => {
-    const next = choiceFromInfo(info, previous, settings)
+    const next = choiceFromInfo(info, previous, settings, defaultMode)
     setDraft(keepFee && previous !== undefined ? { ...next, mode: 'manual', manual: String(previous) } : next)
-  }, [settings])
+  }, [settings, defaultMode])
   return {
     settings,
     choice,
