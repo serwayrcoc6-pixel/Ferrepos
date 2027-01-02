@@ -54,7 +54,22 @@ async function fetchTable(table: string): Promise<Row[]> {
   const supabase = getSupabase()
   if (!supabase) return []
   const session = await supabase.auth.getSession()
-  const ticket = readEmployeeTicket()
+  const { hasRealSupabaseAuthUser } = await import('./cloudWrite')
+  const { ensureEmployeeCloudTicket } = await import('../lib/employeeCloud')
+  const ownerSession = await hasRealSupabaseAuthUser()
+  const ticket = ownerSession ? readEmployeeTicket() : ensureEmployeeCloudTicket()
+  if (!ownerSession) {
+    if (!ticket) return []
+    const rpc = await supabase.rpc('pull_negocio_rows', {
+      p_table: table,
+      p_identifier: ticket.identifier,
+      p_password: ticket.password,
+      p_pin: ticket.pin,
+    })
+    if (rpc.error) throw rpc.error
+    const data = typeof rpc.data === 'string' ? JSON.parse(rpc.data) as unknown : rpc.data
+    return Array.isArray(data) ? data as Row[] : []
+  }
   if (ticket) {
     const rpc = await supabase.rpc('pull_negocio_rows', {
       p_table: table,
@@ -129,6 +144,8 @@ async function uploadNamedLogo(logo: StoredImage | undefined, path: string): Pro
   const supabase = getSupabase()
   const blob = await storedImageToBlob(logo)
   if (!supabase || !blob) return null
+  const { hasRealSupabaseAuthUser } = await import('./cloudWrite')
+  if (!(await hasRealSupabaseAuthUser())) return path
   const { error } = await supabase.storage.from('product-photos').upload(path, blob, {
     upsert: true,
     contentType: blob.type || 'image/png',
@@ -270,9 +287,13 @@ async function pullCloudDataNow(): Promise<number> {
   }
 
   let pulled = 0
+  const { currentActor } = await import('../lib/access')
+  const adminActor = currentActor()?.role === 'admin'
   const users = await fetchTable('users')
   for (const row of users) {
     const extra = extraDataOf(row)
+    const recoverablePassword = text(extra.recoverable_password) || text(extra.temp_password)
+    const recoverablePin = text(extra.recoverable_pin) || text(extra.access_pin)
     if (extra.recoverable_password || extra.recoverable_pin || extra.temp_password || extra.access_pin) {
       const cleaned = { ...extra }
       delete cleaned.recoverable_password
@@ -282,10 +303,15 @@ async function pullCloudDataNow(): Promise<number> {
       row.extra_data = cleaned
     }
     const saved = await upsertCloudUser(row)
+    if (saved?.id && adminActor && (recoverablePassword || recoverablePin)) {
+      await db.users.update(saved.id, {
+        ...(recoverablePassword ? { tempPassword: recoverablePassword } : {}),
+        ...(recoverablePin ? { accessPin: recoverablePin } : {}),
+      })
+    }
     if (saved) pulled += 1
   }
-  const { currentActor } = await import('../lib/access')
-  if (currentActor()?.role === 'admin') {
+  if (adminActor) {
     const { fetchAdminUserCredentials } = await import('../lib/cloudAuth')
     await fetchAdminUserCredentials().catch(() => undefined)
   }

@@ -261,11 +261,8 @@ export async function saleWasPurged(createdAt: number): Promise<boolean> {
 async function deleteCloudRows(table: string, localIds: number[]): Promise<void> {
   const supabase = getSupabase()
   if (!supabase || localIds.length === 0) return
-  const { deleteCloudRow, hasRealSupabaseAuthUser } = await import('./cloudWrite')
-  if (!(await hasRealSupabaseAuthUser())) {
-    for (const localId of localIds) await deleteCloudRow(table, localId)
-    return
-  }
+  const { hasRealSupabaseAuthUser } = await import('./cloudWrite')
+  if (!(await hasRealSupabaseAuthUser())) return
   const session = await supabase.auth.getSession()
   if (!session.data.session) throw new Error('Inicia la sesión de la nube para vaciar el historial en Supabase.')
   const negocioId = await getNegocioId()

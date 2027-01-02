@@ -48,6 +48,7 @@ export function UsersPage() {
   const [rolePermissions, setRolePermissions] = useState<Permission[]>([...EMPLOYEE_PERMISSIONS])
   const [editingRoleId, setEditingRoleId] = useState<number | null>(null)
   const [shownPin, setShownPin] = useState('')
+  const [shownPassword, setShownPassword] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [copied, setCopied] = useState(false)
@@ -85,6 +86,7 @@ export function UsersPage() {
     setForm(EMPTY)
     setCustomize(true)
     setShownPin('')
+    setShownPassword('')
     setResetPassword('')
     setShowPassword(false)
     setShowPin(false)
@@ -108,7 +110,7 @@ export function UsersPage() {
       name: current.name,
       username: current.username,
       pin: '',
-      password: current.tempPassword ?? '',
+      password: '',
       phone: current.phone ?? '',
       email: current.email ?? '',
       address: current.address ?? '',
@@ -121,6 +123,7 @@ export function UsersPage() {
       active: current.active,
     })
     setResetPassword(current.tempPassword ?? '')
+    setShownPassword(current.tempPassword ?? '')
     setShownPin(current.accessPin ?? '')
     setShowPassword(false)
     setShowPin(false)
@@ -136,13 +139,12 @@ export function UsersPage() {
       return
     }
     try {
-      const passwordChanged = Boolean(form.password.trim()) && form.password.trim() !== (editing?.tempPassword || resetPassword)
       await saveUser({
         id: editing?.id,
         name: form.name,
         username: form.username,
         pin: form.pin,
-        password: editing ? (passwordChanged ? form.password : '') : form.password,
+        password: editing ? form.password.trim() : form.password,
         mustChangePassword: false,
         phone: form.phone,
         email: form.email,
@@ -263,15 +265,30 @@ export function UsersPage() {
             {editing ? <p className="text-xs text-slate-500">El nombre de usuario queda fijo después de crear la cuenta.</p> : null}
             <div className="grid gap-2 rounded-2xl bg-white/5 p-3">
               <p className="text-sm font-medium">{editing ? 'Contraseña' : 'Contraseña inicial'}</p>
-              <div className="flex gap-2">
-                <input disabled={locked} type={showPassword ? 'text' : 'password'} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder={editing ? 'Contraseña actual o nueva' : 'Escribe la contraseña'} autoComplete="new-password" />
-                <button type="button" onClick={() => setShowPassword((open) => !open)} className="shrink-0 rounded-2xl bg-white/10 px-3 py-2 text-sm">{showPassword ? 'Ocultar' : 'Ver'}</button>
-              </div>
+              {editing ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm text-cyan-200">Contraseña: {shownPassword || editing.tempPassword || resetPassword ? (showPassword ? (shownPassword || editing.tempPassword || resetPassword) : '••••••••') : 'Sin contraseña visible todavía'}</p>
+                  {shownPassword || editing.tempPassword || resetPassword ? (
+                    <>
+                      <button type="button" onClick={() => setShowPassword((open) => !open)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{showPassword ? 'Ocultar' : 'Ver'}</button>
+                      <button type="button" onClick={() => void copyPassword(shownPassword || editing.tempPassword || resetPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar contraseña'}</button>
+                    </>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="flex gap-2">
+                  <input disabled={locked} type={showPassword ? 'text' : 'password'} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Escribe la contraseña" autoComplete="new-password" />
+                  <button type="button" onClick={() => setShowPassword((open) => !open)} className="shrink-0 rounded-2xl bg-white/10 px-3 py-2 text-sm">{showPassword ? 'Ocultar' : 'Ver'}</button>
+                </div>
+              )}
+              {editing ? (
+                <input disabled={locked} type={showPassword ? 'text' : 'password'} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Nueva contraseña (opcional)" autoComplete="new-password" />
+              ) : null}
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={!(form.password || resetPassword || editing?.tempPassword)} onClick={() => void copyPassword(form.password || resetPassword || editing?.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
+                {editing ? null : <button type="button" disabled={!form.password} onClick={() => void copyPassword(form.password)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>}
                 <a
-                  href={(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? `mailto:${encodeURIComponent(form.email || editing?.email || '')}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña: ${form.password || resetPassword || editing?.tempPassword || ''}\nEntra con tu correo o usuario, esta contraseña y tu PIN.`)}` : undefined}
-                  className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? '' : 'pointer-events-none opacity-40'}`}
+                  href={(form.email || editing?.email) && (form.password || shownPassword || resetPassword || editing?.tempPassword) ? `mailto:${encodeURIComponent(form.email || editing?.email || '')}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña: ${form.password || shownPassword || resetPassword || editing?.tempPassword || ''}\nEntra con tu correo o usuario, esta contraseña y tu PIN.`)}` : undefined}
+                  className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${(form.email || editing?.email) && (form.password || shownPassword || resetPassword || editing?.tempPassword) ? '' : 'pointer-events-none opacity-40'}`}
                 >
                   Enviar por correo
                 </a>

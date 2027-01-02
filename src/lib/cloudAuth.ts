@@ -151,12 +151,13 @@ export async function fetchAdminUserCredentials(): Promise<void> {
   const { db } = await import('../db/database')
   for (const item of rows) {
     if (!item || typeof item !== 'object') continue
-    const row = item as { local_id?: unknown; username?: unknown; email?: unknown; password?: unknown; pin?: unknown }
+    const row = item as { local_id?: unknown; username?: unknown; email?: unknown; password?: unknown; pin?: unknown; extra_data?: unknown }
     const username = typeof row.username === 'string' ? row.username.trim().toLowerCase() : ''
     const email = typeof row.email === 'string' ? row.email.trim().toLowerCase() : ''
     const localId = Number(row.local_id)
-    const password = typeof row.password === 'string' ? row.password : ''
-    const pin = typeof row.pin === 'string' ? row.pin : ''
+    const extra = row && typeof row === 'object' && 'extra_data' in row && row.extra_data && typeof row.extra_data === 'object' ? row.extra_data as { recoverable_password?: unknown; recoverable_pin?: unknown } : {}
+    const password = (typeof row.password === 'string' && row.password) || (typeof extra.recoverable_password === 'string' ? extra.recoverable_password : '')
+    const pin = (typeof row.pin === 'string' && row.pin) || (typeof extra.recoverable_pin === 'string' ? extra.recoverable_pin : '')
     const user = (Number.isFinite(localId) && localId > 0 ? await db.users.get(localId) : undefined)
       ?? (email ? await db.users.filter((entry) => (entry.email ?? '').toLowerCase() === email).first() : undefined)
       ?? (username ? await db.users.where('username').equals(username).first() : undefined)

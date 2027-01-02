@@ -4,7 +4,7 @@ import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser, CreditAccount, Product, Sale } from '../types'
 import { isBcryptHash, verifyPin } from '../lib/auth'
-import { deleteCloudRow, employeeCloudWritesActive, isCloudBackoffError, writeCloudRow, writeSaleCloud } from './cloudWrite'
+import { deleteCloudRow, employeeCloudWritesActive, hasRealSupabaseAuthUser, isCloudBackoffError, writeCloudRow, writeSaleCloud } from './cloudWrite'
 import { storedImageToBlob } from '../lib/storedImage'
 import { currentPullRun, isPullingFromCloud } from './syncLock'
 
@@ -40,6 +40,19 @@ function noteSyncFailure(error: unknown): void {
   if (!isCloudBackoffError(error) && !isCloudBackoffError({ message: formatSyncError(error) })) return
   syncBackoffUntil = Date.now() + syncBackoffMs
   syncBackoffMs = Math.min(syncBackoffMs * 2, SYNC_BACKOFF_MAX_MS)
+}
+
+function isStaleRlsError(message?: string): boolean {
+  return /row-level security|42501|permission denied for (table|relation)/i.test(message ?? '')
+}
+
+async function clearStaleEmployeeRlsErrors(): Promise<void> {
+  if (await hasRealSupabaseAuthUser()) return
+  const stale = await db.syncQueue.filter((item) => isStaleRlsError(item.lastError)).toArray()
+  for (const item of stale) {
+    if (!item.id) continue
+    await db.syncQueue.update(item.id, { lastError: '' })
+  }
 }
 
 function productPayload(product: Product) {
@@ -177,14 +190,12 @@ async function uploadProductPhoto(product: Product): Promise<string | null> {
   if (!supabase || !photo || !product.id) return null
   const negocioId = await getNegocioId()
   const path = `${negocioId || 'local'}/products/${product.barcode || product.id}.webp`
+  if (await employeeCloudWritesActive()) return path
   const { error } = await supabase.storage.from('product-photos').upload(path, photo, {
     upsert: true,
     contentType: photo.type || 'image/webp',
   })
-  if (error) {
-    if (await employeeCloudWritesActive()) return null
-    throw error
-  }
+  if (error) throw error
   return path
 }
 
@@ -498,18 +509,9 @@ async function runSync(shouldContinue?: () => boolean): Promise<SyncResult> {
 
   const supabase = getSupabase()
   const session = supabase ? await supabase.auth.getSession() : null
-  const { readEmployeeTicket, saveEmployeeTicket } = await import('../lib/employeeCloud')
-  if (!readEmployeeTicket()) {
-    const actor = (await import('../lib/access')).currentActor()
-    if (actor && actor.role !== 'admin' && actor.tempPassword && actor.accessPin) {
-      saveEmployeeTicket({
-        identifier: (actor.email || actor.username).trim(),
-        password: actor.tempPassword,
-        pin: actor.accessPin,
-        negocioId: actor.negocioId,
-      })
-    }
-  }
+  const { ensureEmployeeCloudTicket, readEmployeeTicket } = await import('../lib/employeeCloud')
+  if (!(await hasRealSupabaseAuthUser())) ensureEmployeeCloudTicket()
+  await clearStaleEmployeeRlsErrors()
   if (!session?.data.session && !readEmployeeTicket()) {
     return {
       ok: false,
@@ -1095,10 +1097,12 @@ async function pushLocalSnapshot(): Promise<void> {
     })
     if (error) throw error
   }
-  const users = (await db.users.toArray()).filter((user) => Boolean(user.id))
-  for (let index = 0; index < users.length; index += 3) {
-    const batch = users.slice(index, index + 3)
-    await pushUserProfilesBatch(batch)
+  if (await hasRealSupabaseAuthUser()) {
+    const users = (await db.users.toArray()).filter((user) => Boolean(user.id))
+    for (let index = 0; index < users.length; index += 3) {
+      const batch = users.slice(index, index + 3)
+      await pushUserProfilesBatch(batch)
+    }
   }
 }
 
@@ -1122,8 +1126,7 @@ async function writeUserProfile(user: AppUser, extras: Record<string, unknown> =
   delete payload.password_salt
   delete payload.pin_hash
   delete payload.pin_salt
-  const session = await supabase.auth.getSession()
-  if (session.data.session) {
+  if (await hasRealSupabaseAuthUser()) {
     const rpc = await supabase.rpc('push_user_profile', { p_row: payload })
     if (!rpc.error) return
     if (rpc.error.code !== 'PGRST202' && !/could not find the function/i.test(rpc.error.message ?? '')) {
@@ -1174,8 +1177,7 @@ async function pushUserSecretsNow(user: AppUser, secrets?: { password?: string |
 async function pushUserProfilesBatch(users: AppUser[]): Promise<void> {
   const supabase = getSupabase()
   if (!supabase || !users.length) return
-  const session = await supabase.auth.getSession()
-  if (session.data.session) {
+  if (await hasRealSupabaseAuthUser()) {
     const rpc = await supabase.rpc('push_user_profiles', { p_rows: users.map((user) => userPayload(user)) })
     if (!rpc.error) {
       for (const user of users) {
@@ -1204,8 +1206,7 @@ export async function pushUserRowNow(userId: number, secrets?: { password?: stri
   holdUserCredentials(user.id)
   const { ignoreOwnCloudWrites } = await import('./cloudNotice')
   ignoreOwnCloudWrites()
-  const session = await supabase.auth.getSession()
-  const adminSession = Boolean(session.data.session?.user.email)
+  const adminSession = await hasRealSupabaseAuthUser()
   const savingSecrets = Boolean(secrets?.password?.trim() || secrets?.pin?.trim() || user.pendienteSecretos)
   try {
     if (adminSession && savingSecrets) {

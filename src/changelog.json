@@ -1,9 +1,9 @@
 {
-  "version": "0.1.57",
-  "appVersion": "0057",
+  "version": "0.1.58",
+  "appVersion": "0058",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "La cuenta del empleado envía todas las escrituras a la nube por las funciones seguras, sin el aviso de permisos de sincronización.",
-    "El punto de venta reproduce sonidos de venta, compra, cotización, caja y escaneo, con control de volumen, prueba y silencio por dispositivo."
+    "En Usuarios, la contraseña actual se muestra, se oculta y se copia igual que el PIN.",
+    "La cuenta del empleado ya no muestra el aviso de permisos de sincronización y queda En línea cuando la nube acepta sus cambios."
   ]
 }
