@@ -1,9 +1,9 @@
 {
-  "version": "0.1.58",
-  "appVersion": "0058",
+  "version": "0.1.59",
+  "appVersion": "0059",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "En Usuarios, la contraseña actual se muestra, se oculta y se copia igual que el PIN.",
-    "La cuenta del empleado ya no muestra el aviso de permisos de sincronización y queda En línea cuando la nube acepta sus cambios."
+    "Las zonas, vehículos y unidades de medida nuevas ya no desaparecen a los pocos segundos: se suben de inmediato y la descarga no pisa los registros locales pendientes.",
+    "En Configuración → Módulos puedes encender o apagar todos los menús del panel lateral, y ese cambio se sincroniza en todos los dispositivos del negocio."
   ]
 }

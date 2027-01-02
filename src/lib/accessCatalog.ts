@@ -1,10 +1,10 @@
-import { PERMISSION_TREE, type Permission, type PermissionGroup } from '../types'
+import { PERMISSION_TREE, type ModuleFlags, type Permission, type PermissionGroup } from '../types'
 
 export interface NavLinkDef {
   to: string
   label: string
   permission: Permission
-  module?: 'multiWarehouse' | 'expirations' | 'quotes' | 'partners' | 'payroll' | 'partialDelivery' | 'returns'
+  module?: keyof ModuleFlags
 }
 
 export interface NavSectionDef {
@@ -22,55 +22,55 @@ export const APP_NAV: NavSectionDef[] = [
   {
     title: 'Ventas',
     links: [
-      { to: '/caja', label: 'Punto de venta', permission: 'pos' },
-      { to: '/ventas', label: 'Ventas', permission: 'sales' },
+      { to: '/caja', label: 'Punto de venta', permission: 'pos', module: 'pos' },
+      { to: '/ventas', label: 'Ventas', permission: 'sales', module: 'sales' },
       { to: '/cotizaciones', label: 'Cotizaciones', permission: 'quotes', module: 'quotes' },
       { to: '/entregas', label: 'Entregas por partes', permission: 'salesDeliveries', module: 'partialDelivery' },
       { to: '/devoluciones', label: 'Devoluciones y garantías', permission: 'returns', module: 'returns' },
-      { to: '/turnos', label: 'Caja y turnos', permission: 'cash' },
+      { to: '/turnos', label: 'Caja y turnos', permission: 'cash', module: 'cash' },
     ],
   },
   {
     title: 'Inventario',
     links: [
-      { to: '/almacenes', label: 'Almacén', permission: 'warehouses', module: 'multiWarehouse' },
-      { to: '/inventario', label: 'Productos', permission: 'inventory' },
-      { to: '/categorias', label: 'Categorías', permission: 'categories' },
+      { to: '/almacenes', label: 'Almacén', permission: 'warehouses', module: 'warehouses' },
+      { to: '/inventario', label: 'Productos', permission: 'inventory', module: 'inventory' },
+      { to: '/categorias', label: 'Categorías', permission: 'categories', module: 'categories' },
       { to: '/vencimientos', label: 'Vencimientos', permission: 'expirations', module: 'expirations' },
     ],
   },
   {
     title: 'Compras',
-    links: [{ to: '/compras', label: 'Compras', permission: 'purchases' }],
+    links: [{ to: '/compras', label: 'Compras', permission: 'purchases', module: 'purchases' }],
   },
   {
     title: 'Clientes',
-    links: [{ to: '/clientes', label: 'Clientes', permission: 'clients' }],
+    links: [{ to: '/clientes', label: 'Clientes', permission: 'clients', module: 'clients' }],
   },
   {
     title: 'Reportes',
     links: [
-      { to: '/', label: 'Resumen', permission: 'reportSummary' },
-      { to: '/reportes/ventas', label: 'Ventas', permission: 'reportSales' },
-      { to: '/reportes/ganancias', label: 'Ganancias', permission: 'reportProfits' },
-      { to: '/reportes/inversion', label: 'Inversión', permission: 'reportInvestment' },
-      { to: '/reportes/compras', label: 'Compras', permission: 'reportPurchases' },
-      { to: '/reportes/gastos', label: 'Gastos', permission: 'reportExpenses' },
-      { to: '/reportes/inventario', label: 'Inventario', permission: 'reportInventory' },
+      { to: '/', label: 'Resumen', permission: 'reportSummary', module: 'reportSummary' },
+      { to: '/reportes/ventas', label: 'Ventas', permission: 'reportSales', module: 'reportSales' },
+      { to: '/reportes/ganancias', label: 'Ganancias', permission: 'reportProfits', module: 'reportProfits' },
+      { to: '/reportes/inversion', label: 'Inversión', permission: 'reportInvestment', module: 'reportInvestment' },
+      { to: '/reportes/compras', label: 'Compras', permission: 'reportPurchases', module: 'reportPurchases' },
+      { to: '/reportes/gastos', label: 'Gastos', permission: 'reportExpenses', module: 'reportExpenses' },
+      { to: '/reportes/inventario', label: 'Inventario', permission: 'reportInventory', module: 'reportInventory' },
     ],
   },
   {
     title: 'Administración',
     links: [
-      { to: '/usuarios', label: 'Usuarios', permission: 'users' },
+      { to: '/usuarios', label: 'Usuarios', permission: 'users', module: 'users' },
       { to: '/socios', label: 'Socios', permission: 'partners', module: 'partners' },
       { to: '/nomina', label: 'Nómina', permission: 'payroll', module: 'payroll' },
-      { to: '/campanas', label: 'Publicidad y Campañas', permission: 'campaigns' },
-      { to: '/creditos', label: 'Crédito / Fiado', permission: 'creditSettings' },
-      { to: '/fletes', label: 'Fletes y Entregas', permission: 'freight' },
-      { to: '/unidades', label: 'Unidades de Medida', permission: 'units' },
-      { to: '/diseno-pdf', label: 'Diseño de PDF', permission: 'pdfDesign' },
-      { to: '/respaldos', label: 'Respaldo y Sincronización', permission: 'backups' },
+      { to: '/campanas', label: 'Publicidad y Campañas', permission: 'campaigns', module: 'campaigns' },
+      { to: '/creditos', label: 'Crédito / Fiado', permission: 'creditSettings', module: 'creditSettings' },
+      { to: '/fletes', label: 'Fletes y Entregas', permission: 'freight', module: 'freight' },
+      { to: '/unidades', label: 'Unidades de Medida', permission: 'units', module: 'units' },
+      { to: '/diseno-pdf', label: 'Diseño de PDF', permission: 'pdfDesign', module: 'pdfDesign' },
+      { to: '/respaldos', label: 'Respaldo y Sincronización', permission: 'backups', module: 'backups' },
       { to: '/configuracion', label: 'Configuración', permission: 'settings' },
     ],
   },
@@ -97,13 +97,22 @@ export function canOpenSettings(can: (permission: Permission) => boolean): boole
   return can('settings') || SETTINGS_TAB_PERMISSIONS.some((permission) => can(permission))
 }
 
-export function firstAllowedPath(can: (permission: Permission) => boolean): string {
+export function navLinkEnabled(link: NavLinkDef, modules?: Partial<ModuleFlags> | null): boolean {
+  if (!modules) return true
+  if (link.module && modules[link.module] === false) return false
+  if ((link.to === '/' || link.to.startsWith('/reportes')) && modules.reports === false) return false
+  if (link.to === '/almacenes' && modules.multiWarehouse === false) return false
+  return true
+}
+
+export function firstAllowedPath(can: (permission: Permission) => boolean, modules?: Partial<ModuleFlags> | null): string {
   for (const section of APP_NAV) {
     for (const link of section.links) {
       if (link.to === '/configuracion') {
         if (canOpenSettings(can)) return link.to
         continue
       }
+      if (!navLinkEnabled(link, modules)) continue
       if (can(link.permission)) return link.to
     }
   }

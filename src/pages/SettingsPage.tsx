@@ -32,20 +32,45 @@ const SECTIONS = SETTINGS_TABS
 
 type SectionId = (typeof SECTIONS)[number]['id']
 
-const MODULES: [keyof ModuleFlags, string, string][] = [
-  ['expirations', 'Vencimientos', 'Fechas de caducidad en productos.'],
-  ['loyalty', 'Puntos', 'Programa de puntos para clientes.'],
-  ['dualCurrency', 'Doble moneda', 'Muestra precios y totales en una segunda moneda.'],
+const MENU_MODULES: [keyof ModuleFlags, string, string][] = [
+  ['pos', 'Punto de venta', 'Muestra el Punto de venta en el menú lateral.'],
+  ['sales', 'Ventas', 'Muestra el historial de Ventas en el menú lateral.'],
   ['quotes', 'Cotizaciones', 'Crea y comparte cotizaciones.'],
-  ['quoteConversion', 'Cotizaciones con conversión directa a venta', 'Convierte una cotización en venta con un clic o ábrela en el punto de venta.'],
-  ['returns', 'Control de Devoluciones y Garantías', 'Registra devoluciones, días de garantía por producto y reclamos de clientes.'],
-  ['partialDelivery', 'Entrega de Material por Partes', 'El cliente paga todo y retira el material poco a poco, por ejemplo 100 sacos de cemento.'],
-  ['cod', 'Pago Contra Entrega', 'Habilita la opción Pago contra entrega en el Punto de Venta, Cotizaciones y pedidos de clientes en Compras.'],
-  ['sizes', 'Tallas', 'Grupos de tallas como S, M, L, XL o calzado 38-44 para equipo de seguridad, botas y guantes.'],
-  ['multiWarehouse', 'Múltiples Almacenes / Sucursales', 'Gestiona stock por almacén y traslados. Si lo desactivas, todo el stock se maneja como un solo inventario.'],
+  ['partialDelivery', 'Entregas por partes', 'El cliente paga todo y retira el material poco a poco, por ejemplo 100 sacos de cemento.'],
+  ['returns', 'Devoluciones y garantías', 'Registra devoluciones, días de garantía por producto y reclamos de clientes.'],
+  ['cash', 'Caja y turnos', 'Muestra Caja y turnos en el menú lateral.'],
+  ['warehouses', 'Almacén', 'Muestra Almacén en el menú lateral.'],
+  ['inventory', 'Productos', 'Muestra Productos en el menú lateral.'],
+  ['categories', 'Categorías', 'Muestra Categorías en el menú lateral.'],
+  ['expirations', 'Vencimientos', 'Fechas de caducidad en productos.'],
+  ['purchases', 'Compras', 'Muestra Compras en el menú lateral.'],
+  ['clients', 'Clientes', 'Muestra Clientes en el menú lateral.'],
+  ['reports', 'Reportes', 'Muestra la sección Reportes en el menú lateral.'],
+  ['reportSummary', 'Reportes · Resumen', 'Muestra Resumen dentro de Reportes.'],
+  ['reportSales', 'Reportes · Ventas', 'Muestra el reporte de Ventas.'],
+  ['reportProfits', 'Reportes · Ganancias', 'Muestra el reporte de Ganancias.'],
+  ['reportInvestment', 'Reportes · Inversión', 'Muestra el reporte de Inversión.'],
+  ['reportPurchases', 'Reportes · Compras', 'Muestra el reporte de Compras.'],
+  ['reportExpenses', 'Reportes · Gastos', 'Muestra el reporte de Gastos.'],
+  ['reportInventory', 'Reportes · Inventario', 'Muestra el reporte de Inventario.'],
+  ['users', 'Usuarios', 'Muestra Usuarios en el menú lateral.'],
   ['partners', 'Socios', 'Aportes y reparto de ganancias entre socios.'],
   ['payroll', 'Nómina', 'Salarios, bonos, utilidades de socios, vacaciones y solicitudes de descanso.'],
   ['campaigns', 'Publicidad y Campañas', 'Promociones y cupones de descuento enviados por correo a clientes.'],
+  ['creditSettings', 'Crédito / Fiado', 'Muestra Crédito / Fiado en el menú lateral.'],
+  ['freight', 'Fletes y Entregas', 'Muestra Fletes y Entregas en el menú lateral.'],
+  ['units', 'Unidades de Medida', 'Muestra Unidades de Medida en el menú lateral.'],
+  ['pdfDesign', 'Diseño de PDF', 'Muestra Diseño de PDF en el menú lateral.'],
+  ['backups', 'Respaldo y Sincronización', 'Muestra Respaldo y Sincronización en el menú lateral.'],
+]
+
+const MODULES: [keyof ModuleFlags, string, string][] = [
+  ['loyalty', 'Puntos', 'Programa de puntos para clientes.'],
+  ['dualCurrency', 'Doble moneda', 'Muestra precios y totales en una segunda moneda.'],
+  ['quoteConversion', 'Cotizaciones con conversión directa a venta', 'Convierte una cotización en venta con un clic o ábrela en el punto de venta.'],
+  ['cod', 'Pago Contra Entrega', 'Habilita la opción Pago contra entrega en el Punto de Venta, Cotizaciones y pedidos de clientes en Compras.'],
+  ['sizes', 'Tallas', 'Grupos de tallas como S, M, L, XL o calzado 38-44 para equipo de seguridad, botas y guantes.'],
+  ['multiWarehouse', 'Múltiples Almacenes / Sucursales', 'Gestiona stock por almacén y traslados. Si lo desactivas, todo el stock se maneja como un solo inventario.'],
   ['macros', 'Comandos y Macros Rápidos', 'Atajos de teclado configurables y acciones de un clic en el Punto de Venta.'],
 ]
 
@@ -594,7 +619,14 @@ export function SettingsPage() {
           {section === 'modulos' && session.can('settingsModulos') ? (
             <div className="grid gap-4">
               <div>
-                <h3 className="font-semibold">Módulos activables</h3>
+                <h3 className="font-semibold">Menús del panel lateral</h3>
+                <p className="mt-1 text-xs text-slate-400">Enciende o apaga cualquier menú. El cambio se sincroniza con la nube y se aplica en todos los dispositivos del negocio.</p>
+                <div className="mt-3 grid gap-2 lg:grid-cols-2">
+                  {MENU_MODULES.map(([key, label, help]) => (
+                    <Switch key={key} label={label} help={help} checked={form.modules?.[key] !== false} disabled={(key.startsWith('report') && key !== 'reports' && form.modules?.reports === false) || (key === 'warehouses' && form.modules?.multiWarehouse === false)} onChange={(value) => setModule(key, value)} />
+                  ))}
+                </div>
+                <h3 className="mt-6 font-semibold">Funciones adicionales</h3>
                 <p className="mt-1 text-xs text-slate-400">Apaga lo que tu negocio no usa. Cada cambio se aplica de inmediato en menús, formularios y tablas.</p>
                 <div className="mt-3 grid gap-2 lg:grid-cols-2">
                   {MODULES.map(([key, label, help]) => (

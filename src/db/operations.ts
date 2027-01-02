@@ -1218,7 +1218,11 @@ export async function saveModuleFlag(key: keyof ModuleFlags, value: boolean): Pr
   const { markSettingsPendingSync } = await import('./cloudNotice')
   await markSettingsPendingSync()
   const { pushStoreSettings } = await import('./cloudPull')
-  void pushStoreSettings()
+  try {
+    await pushStoreSettings()
+  } catch {
+    // The module flag stays pending locally until the next successful settings push.
+  }
 }
 
 export function comboLineId(comboId: number): number {
@@ -1306,7 +1310,7 @@ export async function saveStoreSettings(settings: AppSettings): Promise<void> {
   const sounds = settings.sounds ?? current.sounds
   const { rememberSoundSettings } = await import('../lib/soundEffects')
   rememberSoundSettings(sounds)
-  await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), ticketLogo: await toStoredImage(settings.ticketLogo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, macros: current.macros, sounds })
+  await db.settings.put({ ...settings, id: 'main', logo: await toStoredImage(settings.logo), ticketLogo: await toStoredImage(settings.ticketLogo), creditRules: current.creditRules, measureUnits: current.measureUnits, weightUnit: current.weightUnit, payroll: current.payroll, email: current.email, sizeGroups: current.sizeGroups, folio: current.folio, deliveryZones: current.deliveryZones, vehicles: current.vehicles, catalogTombstones: current.catalogTombstones, macros: current.macros, sounds })
   const { markSettingsPendingSync } = await import('./cloudNotice')
   await markSettingsPendingSync()
   const { pushStoreSettings } = await import('./cloudPull')

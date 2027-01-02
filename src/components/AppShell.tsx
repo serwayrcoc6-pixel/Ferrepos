@@ -48,7 +48,7 @@ import { applyPalette, applyTheme } from '../lib/palette'
 import { installPrintLayout } from '../lib/printer'
 import { hasCloudSession } from '../lib/cloudAuth'
 import { isSupabaseConfigured } from '../lib/supabase'
-import { APP_NAV, canOpenSettings } from '../lib/accessCatalog'
+import { APP_NAV, canOpenSettings, navLinkEnabled } from '../lib/accessCatalog'
 import { AccountTabs, type AccountTab } from './AccountTabs'
 import { CloudAuthDialog } from './CloudAuthDialog'
 import { UserAvatar } from './ProfilePanel'
@@ -124,7 +124,7 @@ export function AppShell() {
         .map((section) => ({
           ...section,
           links: section.links.filter((link) => {
-            if (link.module && settings?.modules?.[link.module] === false) return false
+            if (!navLinkEnabled(link, settings?.modules)) return false
             if (link.to === '/devoluciones' && !(session.can('salesReturns') || session.can('salesWarranties') || session.can('returns'))) return false
             if (link.to === '/configuracion') return canOpenSettings(session.can)
             if (link.to === '/respaldos') return session.can('backups') || session.can('systemReset')

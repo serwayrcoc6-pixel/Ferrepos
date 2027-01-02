@@ -97,6 +97,7 @@ export function normalizeSettings(current?: Partial<AppSettings> | null): AppSet
     sizeGroups: Array.isArray(source.sizeGroups) ? source.sizeGroups : undefined,
     deliveryZones: asArray(source.deliveryZones, []),
     vehicles: Array.isArray(source.vehicles) ? source.vehicles : undefined,
+    catalogTombstones: source.catalogTombstones && typeof source.catalogTombstones === 'object' && !Array.isArray(source.catalogTombstones) ? source.catalogTombstones : undefined,
     folio: asFolio(source.folio),
     macros: asMacros(source.macros),
     email: source.email && typeof source.email === 'object' && !Array.isArray(source.email) ? source.email : undefined,

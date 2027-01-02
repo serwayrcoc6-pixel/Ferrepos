@@ -8,6 +8,7 @@ import { extraDataOf } from './cloudColumns'
 import { writeCloudRow } from './cloudWrite'
 import { storedImageToBlob, toStoredImage, type StoredImage } from '../lib/storedImage'
 import { normalizeSettings } from '../lib/settings'
+import { clearCatalogPending, mergeCatalogRecords } from '../lib/catalogMerge'
 import { recordWasPurged, saleWasPurged } from './salesArchive'
 import { cleanupDuplicateSales, saleFingerprint } from './saleDuplicates'
 import { beginCloudPull, currentPullRun, endCloudPull, setPullRun } from './syncLock'
@@ -956,6 +957,7 @@ async function pullCloudDataNow(): Promise<number> {
   const remoteSettings = settingsRows.find((row) => text(row.negocio_id) === negocioId) ?? settingsRows.find((row) => text(row.id) === negocioId) ?? settingsRows.find((row) => text(row.id) === 'main') ?? settingsRows[0]
   if (remoteSettings) {
     const current = await db.settings.get('main')
+    const settingsPending = (await db.meta.get('settings-pending-sync'))?.value === '1'
     const extra = extraDataOf(remoteSettings)
     const logoPath = text(remoteSettings.logo_path) || text(extra.logo_path) || (negocioId ? `${negocioId}/logo.webp` : '')
     const ticketLogoPath = text(extra.ticket_logo_path) || (negocioId ? `${negocioId}/ticket-logo.png` : '')
@@ -999,7 +1001,9 @@ async function pullCloudDataNow(): Promise<number> {
       partnerShareMode: text(remoteSettings.partner_share_mode) === 'capital' ? 'capital' : (current?.partnerShareMode ?? 'fixed'),
       deliveryFee: remoteSettings.delivery_fee == null ? (current?.deliveryFee ?? DEFAULT_SETTINGS.deliveryFee) : num(remoteSettings.delivery_fee),
       cashDrawerAuto: remoteSettings.cash_drawer_auto == null ? current?.cashDrawerAuto : Boolean(remoteSettings.cash_drawer_auto),
-      modules: (remoteSettings.modules as AppSettings['modules']) || current?.modules || DEFAULT_SETTINGS.modules,
+      modules: settingsPending
+        ? (current?.modules || (remoteSettings.modules as AppSettings['modules']) || DEFAULT_SETTINGS.modules)
+        : ((remoteSettings.modules as AppSettings['modules']) || current?.modules || DEFAULT_SETTINGS.modules),
       creditRules: (remoteSettings.credit_rules as AppSettings['creditRules']) || current?.creditRules,
       printRules: (remoteSettings.print_rules as AppSettings['printRules']) || current?.printRules,
       payroll: (remoteSettings.payroll as AppSettings['payroll']) || current?.payroll,
@@ -1008,10 +1012,11 @@ async function pullCloudDataNow(): Promise<number> {
       ticket: (remoteSettings.ticket as AppSettings['ticket']) || current?.ticket || DEFAULT_SETTINGS.ticket,
       printer: (remoteSettings.printer as AppSettings['printer']) || current?.printer,
       folio: (remoteSettings.folio as AppSettings['folio']) || current?.folio,
-      measureUnits: (remoteSettings.measure_units as AppSettings['measureUnits']) || current?.measureUnits,
+      measureUnits: mergeCatalogRecords(current?.measureUnits, remoteSettings.measure_units as AppSettings['measureUnits'], current?.catalogTombstones?.units, settingsPending),
       sizeGroups: (remoteSettings.size_groups as AppSettings['sizeGroups']) || current?.sizeGroups,
-      deliveryZones: (remoteSettings.delivery_zones as AppSettings['deliveryZones']) || current?.deliveryZones,
-      vehicles: (remoteSettings.vehicles as AppSettings['vehicles']) || current?.vehicles,
+      deliveryZones: mergeCatalogRecords(current?.deliveryZones, remoteSettings.delivery_zones as AppSettings['deliveryZones'], current?.catalogTombstones?.zones, settingsPending),
+      vehicles: mergeCatalogRecords(current?.vehicles, remoteSettings.vehicles as AppSettings['vehicles'], current?.catalogTombstones?.vehicles, settingsPending),
+      catalogTombstones: current?.catalogTombstones,
       email: (remoteSettings.email as AppSettings['email']) || current?.email,
       macros: (remoteSettings.macros as AppSettings['macros']) || current?.macros,
       posStyle: (text(extra.pos_style) || current?.posStyle || DEFAULT_SETTINGS.posStyle) as AppSettings['posStyle'],
@@ -1106,6 +1111,14 @@ export async function pushStoreSettings(): Promise<void> {
     },
   }, { onConflict: ['id'] })
   if (written.error) throw written.error
+  const latest = await getSettings()
+  await db.settings.put({
+    ...latest,
+    measureUnits: clearCatalogPending(latest.measureUnits),
+    deliveryZones: clearCatalogPending(latest.deliveryZones),
+    vehicles: clearCatalogPending(latest.vehicles),
+    catalogTombstones: undefined,
+  })
   const { clearSettingsPendingSync } = await import('./cloudNotice')
   await clearSettingsPendingSync()
 }

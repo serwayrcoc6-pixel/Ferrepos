@@ -43,6 +43,8 @@ export interface UnitDefinition {
   factor: number
   base: string
   active: boolean
+  updatedAt?: number
+  pendingSync?: boolean
 }
 
 export interface SizeGroup {
@@ -58,6 +60,8 @@ export interface DeliveryZone {
   rate: number
   note?: string
   active: boolean
+  updatedAt?: number
+  pendingSync?: boolean
 }
 
 export interface Vehicle {
@@ -66,6 +70,14 @@ export interface Vehicle {
   capacityKg: number
   tripRate: number
   active: boolean
+  updatedAt?: number
+  pendingSync?: boolean
+}
+
+export interface CatalogTombstones {
+  units?: Record<string, number>
+  zones?: Record<string, number>
+  vehicles?: Record<string, number>
 }
 
 export type FreightMode = 'zone' | 'trip' | 'manual'
@@ -132,6 +144,28 @@ export interface ModuleFlags {
   cod: boolean
   payroll: boolean
   campaigns: boolean
+  pos: boolean
+  sales: boolean
+  cash: boolean
+  inventory: boolean
+  categories: boolean
+  purchases: boolean
+  clients: boolean
+  reports: boolean
+  reportSummary: boolean
+  reportSales: boolean
+  reportProfits: boolean
+  reportInvestment: boolean
+  reportPurchases: boolean
+  reportExpenses: boolean
+  reportInventory: boolean
+  users: boolean
+  creditSettings: boolean
+  freight: boolean
+  units: boolean
+  pdfDesign: boolean
+  backups: boolean
+  warehouses: boolean
 }
 
 export const DEFAULT_MODULES: ModuleFlags = {
@@ -155,6 +189,28 @@ export const DEFAULT_MODULES: ModuleFlags = {
   cod: false,
   payroll: true,
   campaigns: true,
+  pos: true,
+  sales: true,
+  cash: true,
+  inventory: true,
+  categories: true,
+  purchases: true,
+  clients: true,
+  reports: true,
+  reportSummary: true,
+  reportSales: true,
+  reportProfits: true,
+  reportInvestment: true,
+  reportPurchases: true,
+  reportExpenses: true,
+  reportInventory: true,
+  users: true,
+  creditSettings: true,
+  freight: true,
+  units: true,
+  pdfDesign: true,
+  backups: true,
+  warehouses: true,
 }
 export type QuoteStatus = 'open' | 'converted'
 export type CashMoveKind = 'in' | 'out'
@@ -1115,6 +1171,7 @@ export interface AppSettings {
   email?: EmailSettings
   deliveryZones?: DeliveryZone[]
   vehicles?: Vehicle[]
+  catalogTombstones?: CatalogTombstones
   syncSchedule?: SyncSchedule
   macros?: MacroSettings
   quoteNote?: string
