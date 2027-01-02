@@ -1468,7 +1468,7 @@ export function PosPage() {
             </div>
           ) : null}
           {paymentMethod === 'cash' ? (
-            <div className="flex justify-between text-cyan-300">
+            <div className="mt-1 flex items-center justify-between rounded-xl bg-cyan-400/20 px-3 py-2 text-xl font-extrabold text-cyan-50 ring-1 ring-cyan-300/50 sm:text-2xl">
               <span>Cambio</span>
               <span>{formatMoney(change, locale, currency)}</span>
             </div>

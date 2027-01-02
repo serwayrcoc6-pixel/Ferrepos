@@ -1,4 +1,4 @@
-import type { AppSettings, AppUser, CapitalMove, LeaveRequest, Partner, PayFrequency, PayrollEmployee, PayrollPayment, PayrollSettings, Sale, SaleReturn } from '../types'
+import type { AppSettings, AppUser, CapitalMove, LeaveRequest, Partner, PayFrequency, PayrollEmployee, PayrollPayment, PayrollSettings, Sale, SaleReturn, SalesBonusPayout, VacationRule } from '../types'
 import { formatDate, fromDateInput, toDateInput } from './dates'
 import { formatMoney, roundMoney } from './money'
 
@@ -23,6 +23,37 @@ export function addDays(date: string, days: number): string {
 
 export function daysBetween(from: string, to: string): number {
   return Math.round((fromDateInput(to) - fromDateInput(from)) / DAY) + 1
+}
+
+export function monthsCompleted(from: string, to: string): number {
+  if (from > to) return 0
+  const start = new Date(fromDateInput(from))
+  const end = new Date(fromDateInput(to))
+  let months = (end.getFullYear() - start.getFullYear()) * 12 + (end.getMonth() - start.getMonth())
+  if (end.getDate() < start.getDate()) months -= 1
+  return Math.max(0, months)
+}
+
+export function vacationRuleOf(employee: Pick<PayrollEmployee, 'vacationRule'>): VacationRule {
+  return employee.vacationRule === 'days' || employee.vacationRule === 'months' ? employee.vacationRule : 'year'
+}
+
+export function salesBonusPayoutOf(employee: Pick<PayrollEmployee, 'salesBonusPayout'>): SalesBonusPayout {
+  return employee.salesBonusPayout === 'year' || employee.salesBonusPayout === 'date' ? employee.salesBonusPayout : 'each'
+}
+
+export function vacationRuleLabel(employee: PayrollEmployee): string {
+  const rule = vacationRuleOf(employee)
+  if (rule === 'days') return `Cada ${employee.vacationEvery ?? 1} días trabajados acumula ${employee.vacationEarn ?? employee.vacationDays} día(s)`
+  if (rule === 'months') return `Cada ${employee.vacationEvery ?? 1} mes(es) acumula ${employee.vacationEarn ?? 1} día(s)`
+  return `${employee.vacationDays} al año`
+}
+
+export function salesBonusPayoutLabel(employee: PayrollEmployee, locale = 'es-MX'): string {
+  const payout = salesBonusPayoutOf(employee)
+  if (payout === 'year') return 'Bono a fin de año'
+  if (payout === 'date') return employee.salesBonusDate ? `Bono el ${shortDate(employee.salesBonusDate, locale)}` : 'Bono en fecha específica'
+  return 'Bono en cada pago'
 }
 
 export function shortDate(date: string, locale = 'es-MX'): string {
@@ -115,13 +146,41 @@ export function salesBonus(employee: PayrollEmployee, salesTotal: number): numbe
   return roundMoney(salesTotal * employee.salesBonusValue / 100)
 }
 
+export function salesBonusDue(employee: PayrollEmployee, sales: Sale[], returns: SaleReturn[], payments: PayrollPayment[], periodFrom: string, periodTo: string, payDate: string) {
+  const periodSales = employeeSales(employee, sales, returns, periodFrom, periodTo)
+  if (!employee.salesBonusEnabled) return { salesTotal: periodSales, bonus: 0, note: '' }
+  const payout = salesBonusPayoutOf(employee)
+  if (payout === 'each') return { salesTotal: periodSales, bonus: salesBonus(employee, periodSales), note: '' }
+  const year = payDate.slice(0, 4)
+  const yearStart = `${year}-01-01`
+  const own = payments.filter((item) => isPaymentOf(item, employee))
+  if (payout === 'year') {
+    const salesTotal = employeeSales(employee, sales, returns, yearStart, periodTo)
+    const paidThisYear = own.filter((item) => item.payDate.startsWith(year) && item.salesBonus > 0).reduce((sum, item) => sum + item.salesBonus, 0)
+    const lastDecember = paydaysBetween(employee, `${year}-12-01`, `${year}-12-31`).at(-1)
+    if (!lastDecember || payDate !== lastDecember || paidThisYear > 0) {
+      return { salesTotal: periodSales, bonus: 0, note: 'El bono por ventas se acumula y se entrega a fin de año.' }
+    }
+    return { salesTotal, bonus: Math.max(0, roundMoney(salesBonus(employee, salesTotal) - paidThisYear)), note: 'Bono por ventas del año.' }
+  }
+  const due = employee.salesBonusDate
+  if (!due) return { salesTotal: periodSales, bonus: 0, note: 'Falta la fecha de entrega del bono.' }
+  const already = own.some((item) => item.salesBonus > 0 && item.payDate >= due)
+  if (payDate < due || already) return { salesTotal: periodSales, bonus: 0, note: `El bono por ventas se entrega el ${shortDate(due)}.` }
+  const lastBonus = own.filter((item) => item.salesBonus > 0).map((item) => item.payDate).sort().at(-1)
+  const from = lastBonus ? addDays(lastBonus, 1) : (employee.startDate && employee.startDate < due ? employee.startDate : yearStart)
+  const to = due < periodTo ? due : periodTo
+  const salesTotal = employeeSales(employee, sales, returns, from, to)
+  return { salesTotal, bonus: salesBonus(employee, salesTotal), note: `Bono por ventas hasta el ${shortDate(due)}.` }
+}
+
 export function overtimeBonus(employee: PayrollEmployee, hours: number): number {
   return employee.overtimeEnabled && hours > 0 ? roundMoney(hours * employee.overtimeRate) : 0
 }
 
 export function bonusLabel(employee: PayrollEmployee, money: (value: number) => string): string {
   const parts: string[] = []
-  if (employee.salesBonusEnabled) parts.push(employee.salesBonusMode === 'goal' ? `${money(employee.salesBonusValue)} al vender ${money(employee.salesGoal)}` : `${employee.salesBonusValue}% de sus ventas`)
+  if (employee.salesBonusEnabled) parts.push(`${employee.salesBonusMode === 'goal' ? `${money(employee.salesBonusValue)} al vender ${money(employee.salesGoal)}` : `${employee.salesBonusValue}% de sus ventas`} · ${salesBonusPayoutLabel(employee)}`)
   if (employee.overtimeEnabled) parts.push(`${money(employee.overtimeRate)} por hora extra`)
   return parts.join(' · ') || 'Sin bonos'
 }
@@ -129,11 +188,21 @@ export function bonusLabel(employee: PayrollEmployee, money: (value: number) => 
 export function vacationBalance(employee: PayrollEmployee, requests: LeaveRequest[], today = toDateInput(Date.now())) {
   if (!employee.vacationEnabled) return null
   const worked = employee.hireDate > today ? 0 : daysBetween(employee.hireDate, today)
-  const accrued = Math.round((worked / 365) * employee.vacationDays * 10) / 10
+  const rule = vacationRuleOf(employee)
+  let accrued = Math.round((worked / 365) * employee.vacationDays * 10) / 10
+  if (rule === 'days') {
+    const every = Math.max(1, employee.vacationEvery ?? 1)
+    const earn = employee.vacationEarn ?? employee.vacationDays
+    accrued = Math.floor(worked / every) * earn
+  } else if (rule === 'months') {
+    const every = Math.max(1, employee.vacationEvery ?? 1)
+    const earn = employee.vacationEarn ?? 1
+    accrued = Math.floor(monthsCompleted(employee.hireDate, today) / every) * earn
+  }
   const own = requests.filter((item) => employee.userId ? item.userId === employee.userId : item.employeeId != null && item.employeeId === employee.id)
   const used = own.filter((item) => item.kind === 'vacation' && item.status === 'approved').reduce((sum, item) => sum + item.days, 0)
   const pending = own.filter((item) => item.kind === 'vacation' && item.status === 'pending').reduce((sum, item) => sum + item.days, 0)
-  return { perYear: employee.vacationDays, accrued, used, pending, available: Math.round((accrued - used) * 10) / 10 }
+  return { perYear: employee.vacationDays, accrued, used, pending, available: Math.round((accrued - used) * 10) / 10, ruleLabel: vacationRuleLabel(employee) }
 }
 
 export function paymentLines(payment: PayrollPayment): [string, number][] {
@@ -218,7 +287,7 @@ export function duePayroll(employees: PayrollEmployee[], payments: PayrollPaymen
   return employees.flatMap((employee) => {
     const status = payrollStatus(employee, payments, today)
     if (!status.due.length) return []
-    const bonus = salesBonus(employee, employeeSales(employee, sales, returns, status.periodFrom, status.periodTo)) + overtimeBonus(employee, employee.overtimeHours ?? 0)
+    const bonus = salesBonusDue(employee, sales, returns, payments, status.periodFrom, status.periodTo, status.payDate).bonus + overtimeBonus(employee, employee.overtimeHours ?? 0)
     return [{ employee, payDate: status.payDate, amount: roundMoney(employee.salary + bonus) }]
   })
 }

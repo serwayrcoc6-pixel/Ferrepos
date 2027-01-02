@@ -5,25 +5,27 @@ import { useSession } from '../context/SessionContext'
 import { deletePayrollEmployee, payEmployee, recordEmployeeLeave, savePayrollEmployee, setOvertimeHours } from '../db/payroll'
 import { toDateInput } from '../lib/dates'
 import { formatMoney, parseMoney, roundMoney } from '../lib/money'
-import { annualSalary, bonusLabel, employeeSales, overtimeBonus, PAYS_PER_YEAR, payrollStatus, rangeLabel, salesBonus, scheduleLabel, shortDate, vacationBalance, WEEKDAYS } from '../lib/payroll'
-import { EXPENSE_METHOD_LABELS, LEAVE_KIND_LABELS, PAY_FREQUENCY_LABELS, type LeaveKind, type AppSettings, type AppUser, type ExpenseMethod, type LeaveRequest, type PayFrequency, type PayrollEmployee, type PayrollPayment, type Sale, type SaleReturn, type SalesBonusMode } from '../types'
+import { annualSalary, bonusLabel, overtimeBonus, PAYS_PER_YEAR, payrollStatus, rangeLabel, salesBonusDue, scheduleLabel, shortDate, vacationBalance, WEEKDAYS } from '../lib/payroll'
+import { EXPENSE_METHOD_LABELS, LEAVE_KIND_LABELS, PAY_FREQUENCY_LABELS, type LeaveKind, type AppSettings, type AppUser, type ExpenseMethod, type LeaveRequest, type PayFrequency, type PayrollEmployee, type PayrollPayment, type Sale, type SaleReturn, type SalesBonusMode, type SalesBonusPayout, type VacationRule } from '../types'
 import { PosDialog } from './PosTools'
 import { ConfirmDelete } from './RecordDialogs'
 import { Switch } from './Switch'
 
 type Form = {
   mode: 'linked' | 'external'; name: string; position: string; phone: string; email: string; userId: string; salary: string; frequency: PayFrequency; weekday: number; payDay: string; secondPayDay: string; hireDate: string
-  vacationEnabled: boolean; vacationDays: string; salesBonusEnabled: boolean; salesBonusMode: SalesBonusMode; salesBonusValue: string; salesGoal: string
+  vacationEnabled: boolean; vacationDays: string; vacationRule: VacationRule; vacationEvery: string; vacationEarn: string
+  salesBonusEnabled: boolean; salesBonusMode: SalesBonusMode; salesBonusValue: string; salesGoal: string; salesBonusPayout: SalesBonusPayout; salesBonusDate: string
   overtimeEnabled: boolean; overtimeRate: string; active: boolean
 }
 
-const empty = (): Form => ({ mode: 'linked', name: '', position: '', phone: '', email: '', userId: '', salary: '', frequency: 'biweekly', weekday: 5, payDay: '15', secondPayDay: '30', hireDate: toDateInput(Date.now()), vacationEnabled: true, vacationDays: '12', salesBonusEnabled: false, salesBonusMode: 'percent', salesBonusValue: '', salesGoal: '', overtimeEnabled: false, overtimeRate: '', active: true })
+const empty = (): Form => ({ mode: 'linked', name: '', position: '', phone: '', email: '', userId: '', salary: '', frequency: 'biweekly', weekday: 5, payDay: '15', secondPayDay: '30', hireDate: toDateInput(Date.now()), vacationEnabled: true, vacationDays: '12', vacationRule: 'year', vacationEvery: '2', vacationEarn: '1', salesBonusEnabled: false, salesBonusMode: 'percent', salesBonusValue: '', salesGoal: '', salesBonusPayout: 'each', salesBonusDate: '', overtimeEnabled: false, overtimeRate: '', active: true })
 
 function toForm(item: PayrollEmployee): Form {
   return {
     mode: item.userId ? 'linked' : 'external', name: item.userName, position: item.position ?? '', phone: item.phone ?? '', email: item.email ?? '', userId: item.userId ? String(item.userId) : '', salary: String(item.salary), frequency: item.frequency, weekday: item.weekday, payDay: String(item.payDay), secondPayDay: String(item.secondPayDay), hireDate: item.hireDate,
-    vacationEnabled: item.vacationEnabled, vacationDays: String(item.vacationDays), salesBonusEnabled: item.salesBonusEnabled, salesBonusMode: item.salesBonusMode,
-    salesBonusValue: item.salesBonusValue ? String(item.salesBonusValue) : '', salesGoal: item.salesGoal ? String(item.salesGoal) : '', overtimeEnabled: item.overtimeEnabled, overtimeRate: item.overtimeRate ? String(item.overtimeRate) : '', active: item.active,
+    vacationEnabled: item.vacationEnabled, vacationDays: String(item.vacationDays), vacationRule: item.vacationRule === 'days' || item.vacationRule === 'months' ? item.vacationRule : 'year', vacationEvery: String(item.vacationEvery ?? 2), vacationEarn: String(item.vacationEarn ?? 1),
+    salesBonusEnabled: item.salesBonusEnabled, salesBonusMode: item.salesBonusMode,
+    salesBonusValue: item.salesBonusValue ? String(item.salesBonusValue) : '', salesGoal: item.salesGoal ? String(item.salesGoal) : '', salesBonusPayout: item.salesBonusPayout === 'year' || item.salesBonusPayout === 'date' ? item.salesBonusPayout : 'each', salesBonusDate: item.salesBonusDate ?? '', overtimeEnabled: item.overtimeEnabled, overtimeRate: item.overtimeRate ? String(item.overtimeRate) : '', active: item.active,
   }
 }
 
@@ -53,8 +55,8 @@ export function PayrollEmployees({ settings, users, employees, payments, request
       await savePayrollEmployee({
         id: editing ?? undefined, userId: form.mode === 'linked' ? Number(form.userId) : undefined, userName: form.name, position: form.position, phone: form.phone, email: form.email, salary: parseMoney(form.salary), frequency: form.frequency, weekday: form.weekday,
         payDay: Number(form.payDay), secondPayDay: Number(form.secondPayDay) || 30, hireDate: form.hireDate,
-        vacationEnabled: form.vacationEnabled, vacationDays: parseMoney(form.vacationDays),
-        salesBonusEnabled: form.salesBonusEnabled, salesBonusMode: form.salesBonusMode, salesBonusValue: parseMoney(form.salesBonusValue), salesGoal: parseMoney(form.salesGoal),
+        vacationEnabled: form.vacationEnabled, vacationDays: parseMoney(form.vacationDays), vacationRule: form.vacationRule, vacationEvery: parseMoney(form.vacationEvery), vacationEarn: parseMoney(form.vacationEarn),
+        salesBonusEnabled: form.salesBonusEnabled, salesBonusMode: form.salesBonusMode, salesBonusValue: parseMoney(form.salesBonusValue), salesGoal: parseMoney(form.salesGoal), salesBonusPayout: form.salesBonusPayout, salesBonusDate: form.salesBonusDate,
         overtimeEnabled: form.overtimeEnabled, overtimeRate: parseMoney(form.overtimeRate), active: form.active,
       })
       setNotice(editing ? 'Nómina actualizada.' : 'Empleado agregado a la nómina.')
@@ -80,7 +82,7 @@ export function PayrollEmployees({ settings, users, employees, payments, request
               {employees.map((item) => {
                 const status = payrollStatus(item, payments)
                 const vacation = vacationBalance(item, requests)
-                const bonus = salesBonus(item, employeeSales(item, sales, returns, status.periodFrom, status.periodTo)) + overtimeBonus(item, item.overtimeHours ?? 0)
+                const bonus = salesBonusDue(item, sales, returns, payments, status.periodFrom, status.periodTo, status.payDate).bonus + overtimeBonus(item, item.overtimeHours ?? 0)
                 const name = nameOf(item)
                 return (
                   <li key={item.id} className={`rounded-2xl bg-white/5 p-4 ${item.active ? '' : 'opacity-60'}`}>
@@ -98,7 +100,7 @@ export function PayrollEmployees({ settings, users, employees, payments, request
                     <dl className="mt-3 grid gap-2 text-xs sm:grid-cols-3">
                       <div><dt className="text-slate-400">{status.due.length ? 'Pago pendiente' : 'Próximo pago'}</dt><dd className={`mt-0.5 ${status.due.length ? 'font-semibold text-orange-300' : ''}`}>{shortDate(status.payDate, settings.locale)}{status.due.length > 1 ? ` (+${status.due.length - 1})` : ''}</dd></div>
                       <div><dt className="text-slate-400">Bonos</dt><dd className="mt-0.5">{bonusLabel(item, money)}{bonus ? ` · ${money(bonus)} acumulado` : ''}</dd></div>
-                      <div><dt className="text-slate-400">Vacaciones</dt><dd className="mt-0.5">{vacation ? `${vacation.available} días disponibles · ${vacation.perYear} al año` : 'Desactivadas'}</dd></div>
+                      <div><dt className="text-slate-400">Vacaciones</dt><dd className="mt-0.5">{vacation ? `${vacation.available} días disponibles · ${vacation.ruleLabel}` : 'Desactivadas'}</dd></div>
                     </dl>
                     <div className="mt-3 flex flex-wrap gap-2">
                       {item.active && session.can('adminPay') ? <button type="button" onClick={() => setPaying(item)} aria-label={`Pagar nómina de ${name}`} className="rounded-xl bg-cyan-400 px-3 py-2 text-xs font-semibold text-slate-950">Pagar nómina</button> : null}
@@ -195,9 +197,30 @@ export function PayrollEmployees({ settings, users, employees, payments, request
             </label>
             <Switch label="Vacaciones" help="Acumula automáticamente los días de vacaciones desde la fecha de ingreso." checked={form.vacationEnabled} onChange={(vacationEnabled) => set({ vacationEnabled })} />
             {form.vacationEnabled ? (
-              <label className="block text-xs text-slate-400">Días de vacaciones por año
-                <input value={form.vacationDays} onChange={(event) => set({ vacationDays: event.target.value })} className="field mt-1" inputMode="decimal" />
-              </label>
+              <div className="space-y-3">
+                <label className="block text-xs text-slate-400">Regla de acumulación
+                  <select value={form.vacationRule} onChange={(event) => set({ vacationRule: event.target.value as VacationRule })} className="field mt-1">
+                    <option value="year">Por año (días de vacaciones al año)</option>
+                    <option value="days">Por días trabajados</option>
+                    <option value="months">Por meses cumplidos</option>
+                  </select>
+                </label>
+                {form.vacationRule === 'year' ? (
+                  <label className="block text-xs text-slate-400">Días de vacaciones por año
+                    <input value={form.vacationDays} onChange={(event) => set({ vacationDays: event.target.value })} className="field mt-1" inputMode="decimal" />
+                  </label>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block text-xs text-slate-400">{form.vacationRule === 'days' ? 'Cada cuántos días trabajados' : 'Cada cuántos meses cumplidos'}
+                      <input value={form.vacationEvery} onChange={(event) => set({ vacationEvery: event.target.value })} className="field mt-1" inputMode="numeric" />
+                    </label>
+                    <label className="block text-xs text-slate-400">Días de descanso que acumula
+                      <input value={form.vacationEarn} onChange={(event) => set({ vacationEarn: event.target.value })} className="field mt-1" inputMode="decimal" />
+                    </label>
+                    <p className="text-xs text-slate-400 sm:col-span-2">{form.vacationRule === 'days' ? `Cada ${form.vacationEvery || 'X'} días trabajados acumula ${form.vacationEarn || 'Y'} día(s) de descanso.` : `Cada ${form.vacationEvery || 'X'} mes(es) acumula ${form.vacationEarn || 'Y'} día(s) de descanso.`}</p>
+                  </div>
+                )}
+              </div>
             ) : null}
             {form.mode === 'linked' ? <>
             <Switch label="Bono por ventas" help="Se calcula con las ventas que registró el empleado en el periodo." checked={form.salesBonusEnabled} onChange={(salesBonusEnabled) => set({ salesBonusEnabled })} />
@@ -215,6 +238,18 @@ export function PayrollEmployees({ settings, users, employees, payments, request
                 {form.salesBonusMode === 'goal' ? (
                   <label className="block text-xs text-slate-400">Meta de ventas
                     <input value={form.salesGoal} onChange={(event) => set({ salesGoal: event.target.value })} className="field mt-1" inputMode="decimal" placeholder="20000" />
+                  </label>
+                ) : null}
+                <label className="block text-xs text-slate-400 sm:col-span-2">Cuándo se paga el bono
+                  <select value={form.salesBonusPayout} onChange={(event) => set({ salesBonusPayout: event.target.value as SalesBonusPayout })} className="field mt-1">
+                    <option value="each">Cada mes (se suma en cada pago)</option>
+                    <option value="year">A fin de año (se acumula y se entrega en diciembre)</option>
+                    <option value="date">En una fecha específica</option>
+                  </select>
+                </label>
+                {form.salesBonusPayout === 'date' ? (
+                  <label className="block text-xs text-slate-400 sm:col-span-2">Fecha de entrega del bono
+                    <input type="date" value={form.salesBonusDate} onChange={(event) => set({ salesBonusDate: event.target.value })} className="field mt-1" required />
                   </label>
                 ) : null}
               </div>
@@ -260,8 +295,9 @@ function PayEmployeeDialog({ employee, name, settings, payments, sales, returns,
   const [note, setNote] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const salesTotal = employeeSales(employee, sales, returns, status.periodFrom, status.periodTo)
-  const bonus = salesBonus(employee, salesTotal)
+  const dueBonus = salesBonusDue(employee, sales, returns, payments, status.periodFrom, status.periodTo, status.payDate)
+  const salesTotal = dueBonus.salesTotal
+  const bonus = dueBonus.bonus
   const overtime = overtimeBonus(employee, parseMoney(hours))
   const total = roundMoney(employee.salary + bonus + overtime + parseMoney(extra) - parseMoney(deductions))
   const methods = Object.keys(EXPENSE_METHOD_LABELS) as ExpenseMethod[]
@@ -283,7 +319,7 @@ function PayEmployeeDialog({ employee, name, settings, payments, sales, returns,
         <p className="text-xs text-slate-400">Periodo {rangeLabel(status.periodFrom, status.periodTo, settings.locale)}{status.due.length ? '' : ' · Pago anticipado'}</p>
         <dl className="space-y-1.5 rounded-2xl bg-white/5 p-3 text-sm">
           <div className="flex justify-between"><dt>Salario base</dt><dd>{money(employee.salary)}</dd></div>
-          {employee.salesBonusEnabled ? <div className="flex justify-between gap-2"><dt>Bono por ventas <span className="block text-xs text-slate-400">Vendió {money(salesTotal)}{employee.salesBonusMode === 'goal' ? ` de ${money(employee.salesGoal)}` : ''}</span></dt><dd>{money(bonus)}</dd></div> : null}
+          {employee.salesBonusEnabled ? <div className="flex justify-between gap-2"><dt>Bono por ventas <span className="block text-xs text-slate-400">Vendió {money(salesTotal)}{employee.salesBonusMode === 'goal' ? ` de ${money(employee.salesGoal)}` : ''}{dueBonus.note ? ` · ${dueBonus.note}` : ''}</span></dt><dd>{money(bonus)}</dd></div> : null}
           {employee.overtimeEnabled ? <div className="flex justify-between"><dt>Horas extra</dt><dd>{money(overtime)}</dd></div> : null}
           <div className="flex justify-between border-t border-white/10 pt-1.5 font-semibold"><dt>Total a pagar</dt><dd>{money(total)}</dd></div>
         </dl>

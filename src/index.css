@@ -359,6 +359,10 @@ html[data-palette='black'] .panel-solid {
   overflow-wrap: anywhere;
 }
 
+.ticket-cuota {
+  font-weight: 700 !important;
+}
+
 .ticket-paper img {
   image-rendering: auto;
 }
@@ -393,6 +397,10 @@ html[data-palette='black'] .panel-solid {
     background: white;
     color: black;
     box-shadow: none;
+  }
+
+  #ticket-print-root #ticket-print .ticket-cuota {
+    font-weight: 700 !important;
   }
 }
 

@@ -70,9 +70,12 @@ export function TicketPaper({ sale, settings, width, id }: { sale: Sale; setting
       {sale.cod?.status === 'pending' ? <CodTicketAlert amount={money(sale.total)} width={width} /> : sale.cod ? <p className="text-[11px] font-semibold">{codLabel(sale.cod)}</p> : null}
       {sale.creditPlan?.downPayment ? <p className="text-[11px]">{downPaymentLabel(sale, (value) => formatMoney(value, settings.locale, settings.currency))}</p> : null}
       {sale.creditPlan ? (
-        <p className="text-[11px]">
-          {creditTermsLabel(sale.creditPlan)} · {sale.creditPlan.installments} × {formatMoney(sale.creditPlan.schedule[0].amount, settings.locale, settings.currency)} · Total crédito {formatMoney(sale.creditPlan.total, settings.locale, settings.currency)} · 1.ª cuota {formatDate(sale.creditPlan.schedule[0].dueAt, settings.locale)}
-        </p>
+        <div className="text-[11px]">
+          <p>{creditTermsLabel(sale.creditPlan)} · {sale.creditPlan.installments} × {formatMoney(sale.creditPlan.schedule[0].amount, settings.locale, settings.currency)} · Total crédito {formatMoney(sale.creditPlan.total, settings.locale, settings.currency)}</p>
+          {sale.creditPlan.schedule.map((item) => (
+            <p key={item.number} className="ticket-cuota font-bold" style={{ fontWeight: 700 }}>{item.number}.ª cuota {formatDate(item.dueAt, settings.locale)} · {formatMoney(item.amount, settings.locale, settings.currency)}</p>
+          ))}
+        </div>
       ) : null}
       {design.showSeller && sale.cashierName ? <p className="text-[11px]">Vendedor: {sale.cashierName}</p> : null}
       {design.showCustomer && sale.customerName ? <p className="text-[11px]">Cliente: {sale.customerName}</p> : null}

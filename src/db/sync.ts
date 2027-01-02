@@ -4,6 +4,7 @@ import { ensureLocalNegocio, getNegocioId } from '../lib/negocio'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import type { AppUser, CreditAccount, Product, Sale } from '../types'
 import { isBcryptHash, verifyPin } from '../lib/auth'
+import { extraDataOf } from './cloudColumns'
 import { deleteCloudRow, employeeCloudWritesActive, hasRealSupabaseAuthUser, isCloudBackoffError, writeCloudRow, writeSaleCloud } from './cloudWrite'
 import { storedImageToBlob } from '../lib/storedImage'
 import { currentPullRun, isPullingFromCloud } from './syncLock'
@@ -597,6 +598,37 @@ export function flushCloudSoon(): void {
   }, wait)
 }
 
+async function payrollExtraMap(table: 'payroll_employees' | 'payroll_payments'): Promise<Map<number, Record<string, unknown>>> {
+  const map = new Map<number, Record<string, unknown>>()
+  const supabase = getSupabase()
+  const negocioId = await getNegocioId()
+  if (!supabase || !negocioId) return map
+  const take = (rows: { local_id?: number; extra_data?: unknown }[]) => {
+    for (const row of rows) {
+      const localId = Number(row.local_id)
+      if (localId > 0) map.set(localId, extraDataOf(row as Record<string, unknown>))
+    }
+  }
+  if (await hasRealSupabaseAuthUser()) {
+    const { data, error } = await supabase.from(table).select('local_id, extra_data').eq('negocio_id', negocioId)
+    if (!error && data) take(data as { local_id?: number; extra_data?: unknown }[])
+    return map
+  }
+  const { ensureEmployeeCloudTicket, readEmployeeTicket } = await import('../lib/employeeCloud')
+  const ticket = readEmployeeTicket() ?? ensureEmployeeCloudTicket()
+  if (!ticket) return map
+  const rpc = await supabase.rpc('pull_negocio_rows', {
+    p_table: table,
+    p_identifier: ticket.identifier,
+    p_password: ticket.password,
+    p_pin: ticket.pin,
+  })
+  if (rpc.error) return map
+  const data = typeof rpc.data === 'string' ? JSON.parse(rpc.data) as unknown : rpc.data
+  if (Array.isArray(data)) take(data as { local_id?: number; extra_data?: unknown }[])
+  return map
+}
+
 async function pushLocalSnapshot(): Promise<void> {
   const { pushStoreSettings } = await import('./cloudPull')
   await pushStoreSettings()
@@ -914,8 +946,10 @@ async function pushLocalSnapshot(): Promise<void> {
     if (error) throw error
   }
   const payrollEmployees = await db.payrollEmployees.toArray()
+  const remoteEmployees = await payrollExtraMap('payroll_employees')
   for (const employee of payrollEmployees) {
     if (!employee.id) continue
+    const remote = remoteEmployees.get(employee.id) ?? {}
     const { error } = await writeCloudRow('payroll_employees', {
       local_id: employee.id,
       user_id: employee.userId ?? null,
@@ -940,12 +974,21 @@ async function pushLocalSnapshot(): Promise<void> {
       overtime_rate: employee.overtimeRate,
       active: employee.active,
       updated_at: new Date(employee.updatedAt).toISOString(),
+      extra_data: {
+        vacation_rule: employee.vacationRule ?? remote.vacation_rule ?? null,
+        vacation_every: employee.vacationEvery ?? remote.vacation_every ?? null,
+        vacation_earn: employee.vacationEarn ?? remote.vacation_earn ?? null,
+        sales_bonus_payout: employee.salesBonusPayout ?? remote.sales_bonus_payout ?? null,
+        sales_bonus_date: employee.salesBonusDate ?? remote.sales_bonus_date ?? null,
+      },
     })
     if (error) throw error
   }
   const payrollPayments = await db.payrollPayments.toArray()
+  const remotePayments = await payrollExtraMap('payroll_payments')
   for (const payment of payrollPayments) {
     if (!payment.id) continue
+    const remote = remotePayments.get(payment.id) ?? {}
     const { error } = await writeCloudRow('payroll_payments', {
       local_id: payment.id,
       kind: payment.kind,
@@ -971,6 +1014,10 @@ async function pushLocalSnapshot(): Promise<void> {
       reinvested: Boolean(payment.reinvested),
       paid_by: payment.paidBy,
       created_at: new Date(payment.createdAt).toISOString(),
+      extra_data: {
+        received_at: payment.receivedAt ?? remote.received_at ?? null,
+        received_by: payment.receivedBy ?? remote.received_by ?? null,
+      },
     })
     if (error) throw error
   }

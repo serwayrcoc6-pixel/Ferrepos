@@ -769,6 +769,10 @@ async function pullCloudDataNow(): Promise<number> {
   const payrollEmployees = await fetchTable('payroll_employees')
   for (const row of payrollEmployees) {
     const localId = num(row.local_id, 0) || undefined
+    const extra = extraDataOf(row)
+    const current = localId ? await db.payrollEmployees.get(localId) : undefined
+    const vacationRule = text(extra.vacation_rule)
+    const salesBonusPayout = text(extra.sales_bonus_payout)
     const record: PayrollEmployee = {
       userId: row.user_id == null ? undefined : num(row.user_id),
       userName: text(row.user_name) || 'Empleado',
@@ -784,10 +788,15 @@ async function pullCloudDataNow(): Promise<number> {
       startDate: text(row.start_date),
       vacationEnabled: Boolean(row.vacation_enabled),
       vacationDays: num(row.vacation_days),
+      vacationRule: vacationRule === 'days' || vacationRule === 'months' || vacationRule === 'year' ? vacationRule : current?.vacationRule,
+      vacationEvery: extra.vacation_every == null ? current?.vacationEvery : num(extra.vacation_every),
+      vacationEarn: extra.vacation_earn == null ? current?.vacationEarn : num(extra.vacation_earn),
       salesBonusEnabled: Boolean(row.sales_bonus_enabled),
       salesBonusMode: text(row.sales_bonus_mode) === 'goal' ? 'goal' : 'percent',
       salesBonusValue: num(row.sales_bonus_value),
       salesGoal: num(row.sales_goal),
+      salesBonusPayout: salesBonusPayout === 'year' || salesBonusPayout === 'date' || salesBonusPayout === 'each' ? salesBonusPayout : current?.salesBonusPayout,
+      salesBonusDate: text(extra.sales_bonus_date) || current?.salesBonusDate,
       overtimeEnabled: Boolean(row.overtime_enabled),
       overtimeRate: num(row.overtime_rate),
       active: row.active !== false,
@@ -800,6 +809,8 @@ async function pullCloudDataNow(): Promise<number> {
   const payrollPayments = await fetchTable('payroll_payments')
   for (const row of payrollPayments) {
     const localId = num(row.local_id, 0) || undefined
+    const extra = extraDataOf(row)
+    const current = localId ? await db.payrollPayments.get(localId) : undefined
     const record: PayrollPayment = {
       kind: text(row.kind) === 'partner' ? 'partner' : 'employee',
       employeeId: row.employee_id == null ? undefined : num(row.employee_id),
@@ -824,6 +835,8 @@ async function pullCloudDataNow(): Promise<number> {
       reinvested: Boolean(row.reinvested) || undefined,
       paidBy: text(row.paid_by) || '',
       createdAt: stamp(row.created_at),
+      receivedAt: extra.received_at == null || extra.received_at === '' ? current?.receivedAt : stamp(extra.received_at),
+      receivedBy: text(extra.received_by) || current?.receivedBy,
     }
     await putByLocalId(db.payrollPayments, localId, record)
     pulled += 1

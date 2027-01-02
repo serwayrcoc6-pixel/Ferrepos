@@ -1,5 +1,5 @@
 import { dualCurrencyOn, secondaryMoney } from '../lib/currency'
-import { formatDateTime } from '../lib/dates'
+import { formatDate, formatDateTime } from '../lib/dates'
 import { formatMoney } from '../lib/money'
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -11,6 +11,7 @@ import { ReceiptAskDialog } from './ReceiptAskDialog'
 import { CreditAskTicket } from './ReceiptTickets'
 import { PrintTicketButton } from './PrintTicketButton'
 import { TicketHeader } from './TicketPaper'
+import { CreditTicketInstallments, usePendingCreditInstallments } from './CreditTicketInstallments'
 import { PAYMENT_LABELS, type AppSettings, type CreditPayment, type TicketWidth } from '../types'
 
 export function CreditPaymentTicket({ payment, settings, onClose, onWidthChange, justPaid = false }: {
@@ -26,6 +27,7 @@ export function CreditPaymentTicket({ payment, settings, onClose, onWidthChange,
   const cash = (payment.paymentMethod ?? 'cash') === 'cash'
   const mode = printMode(settings, 'creditPayment')
   const customer = useLiveQuery(() => (payment.customerId ? db.customers.get(payment.customerId) : undefined), [payment.customerId])
+  const pendingInstallments = usePendingCreditInstallments(payment) ?? []
   const [choice] = useState<'ask' | 'print' | 'skip'>(() => !justPaid || mode === 'auto' ? 'print' : mode === 'off' ? 'skip' : 'ask')
   const printNow = justPaid && mode === 'auto'
   const closeRef = useRef(onClose)
@@ -53,6 +55,7 @@ export function CreditPaymentTicket({ payment, settings, onClose, onWidthChange,
       `Abono: ${money(payment.amount)}`,
       `Método: ${PAYMENT_LABELS[payment.paymentMethod ?? 'cash']}`,
       payment.balanceAfter != null ? `Saldo pendiente: ${money(payment.balanceAfter)}` : '',
+      ...pendingInstallments.map((item) => `${item.number}.ª cuota ${formatDate(item.dueAt, settings.locale)} · ${money(Math.max(0, item.amount - item.paid))}`),
     ].filter(Boolean)
     return (
       <ReceiptAskDialog
@@ -106,6 +109,7 @@ export function CreditPaymentTicket({ payment, settings, onClose, onWidthChange,
             <p className="text-[12px]">Método: {PAYMENT_LABELS[payment.paymentMethod ?? 'cash']}</p>
             {payment.balanceBefore != null ? <p className="text-[11px]">Saldo anterior: {money(payment.balanceBefore)}</p> : null}
             {payment.balanceAfter != null ? <p className="text-[12px] font-semibold">Saldo pendiente: {money(payment.balanceAfter)}</p> : null}
+            <CreditTicketInstallments payment={payment} settings={settings} />
             {payment.note ? <p className="mt-1 text-[11px]">Nota: {payment.note}</p> : null}
             <div className="my-2 border-t border-dashed border-black/40" />
             <p className="text-center text-[11px]">Gracias por su pago</p>

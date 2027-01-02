@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Camera, KeyRound, Mail, MapPin, Monitor, Moon, Phone, ShieldCheck, Sun, Sunset, UserRound } from 'lucide-react'
+import { Camera, ChevronDown, KeyRound, Mail, MapPin, Monitor, Moon, Phone, ShieldCheck, Sun, Sunset, UserRound } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSession } from '../context/SessionContext'
@@ -59,6 +59,8 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [picked, setPicked] = useState<ThemeMode | undefined>()
+  const [openPersonal, setOpenPersonal] = useState(true)
+  const [openSecurity, setOpenSecurity] = useState(true)
   const theme = picked ?? user?.theme ?? settings?.themeMode ?? (isLightPalette(settings?.palette) ? 'light' : 'dark')
   const currentRole = session.roleOptions.find((option) => option.key === session.activeRole)?.label ?? session.baseRole
   const idleLock = idleLockMinutes(user?.idleLockMinutes)
@@ -150,102 +152,117 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4 rounded-2xl bg-gradient-to-r from-cyan-400/15 to-transparent p-3">
-        <label className="relative cursor-pointer" title="Cambiar foto de perfil">
-          <UserAvatar user={user} className="h-20 w-20" />
-          <span className="absolute -bottom-1 -right-1 grid h-8 w-8 place-items-center rounded-full bg-cyan-400 text-slate-950">
-            <Camera className="h-4 w-4" />
-          </span>
-          <input type="file" accept="image/*" className="sr-only" aria-label="Cambiar foto de perfil" onChange={(event) => { handlePhoto(event.target.files?.[0]); event.target.value = '' }} />
-        </label>
-        <div className="min-w-0">
-          <p className="truncate text-lg font-semibold">{user?.name}</p>
-          <p className="text-xs text-slate-400">@{user?.username} · {currentRole}</p>
-          {user?.email ? <p className="truncate text-xs text-slate-400">{user.email}</p> : null}
-          {user?.photo ? (
-            <button type="button" className="mt-1 text-xs text-orange-300" onClick={() => void updateOwnPreferences({ photo: null })}>Quitar foto</button>
-          ) : (
-            <p className="mt-1 text-xs text-slate-500">Toca la foto para cambiarla.</p>
-          )}
-        </div>
-      </div>
-
       {error ? <p role="alert" className="rounded-xl bg-orange-500/10 px-3 py-2 text-sm text-orange-300">{error}</p> : null}
       {notice ? <p role="status" className="rounded-xl bg-cyan-400/10 px-3 py-2 text-sm text-cyan-200">{notice}</p> : null}
 
-      <div className={`grid gap-4 ${wide ? 'lg:grid-cols-2' : ''}`}>
-        <div className="space-y-4">
-          <section className="rounded-2xl bg-white/5 p-3">
-            <label className="block text-sm font-medium">
-              <span className="mb-2 flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-cyan-300" />Rol activo</span>
-              <select value={session.activeRole} onChange={(event) => handleRole(event.target.value)} className="field" aria-label="Rol activo">
-                <option value="">{session.baseRole} (principal)</option>
-                {session.roleOptions.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}
-              </select>
-            </label>
-            <p className="mt-2 text-xs text-slate-400">
-              {session.roleOptions.length
-                ? 'Cambia la vista y los permisos durante esta sesión.'
-                : 'El administrador puede asignarte roles adicionales en Usuarios.'}
-            </p>
-          </section>
+      <section className="overflow-hidden rounded-2xl bg-white/5">
+        <button type="button" aria-expanded={openPersonal} onClick={() => setOpenPersonal((open) => !open)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm font-semibold">
+          <span>1. Datos personales y Tema</span>
+          <ChevronDown className={`h-4 w-4 shrink-0 text-slate-300 transition ${openPersonal ? 'rotate-180' : ''}`} />
+        </button>
+        {openPersonal ? (
+          <div className={`grid gap-4 px-3 pb-3 ${wide ? 'lg:grid-cols-2' : ''}`}>
+            <div className="space-y-4">
+              <div className="flex items-center gap-4 rounded-2xl bg-gradient-to-r from-cyan-400/15 to-transparent p-3">
+                <label className="relative cursor-pointer" title="Cambiar foto de perfil">
+                  <UserAvatar user={user} className="h-20 w-20" />
+                  <span className="absolute -bottom-1 -right-1 grid h-8 w-8 place-items-center rounded-full bg-cyan-400 text-slate-950">
+                    <Camera className="h-4 w-4" />
+                  </span>
+                  <input type="file" accept="image/*" className="sr-only" aria-label="Cambiar foto de perfil" onChange={(event) => { handlePhoto(event.target.files?.[0]); event.target.value = '' }} />
+                </label>
+                <div className="min-w-0">
+                  <p className="truncate text-lg font-semibold">{user?.name}</p>
+                  <p className="text-xs text-slate-400">@{user?.username} · {currentRole}</p>
+                  {user?.email ? <p className="truncate text-xs text-slate-400">{user.email}</p> : null}
+                  {user?.photo ? (
+                    <button type="button" className="mt-1 text-xs text-orange-300" onClick={() => void updateOwnPreferences({ photo: null })}>Quitar foto</button>
+                  ) : (
+                    <p className="mt-1 text-xs text-slate-500">Toca la foto para cambiarla.</p>
+                  )}
+                </div>
+              </div>
+              <section className="rounded-2xl bg-white/5 p-3">
+                <label className="block text-sm font-medium">
+                  <span className="mb-2 flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-cyan-300" />Rol activo</span>
+                  <select value={session.activeRole} onChange={(event) => handleRole(event.target.value)} className="field" aria-label="Rol activo">
+                    <option value="">{session.baseRole} (principal)</option>
+                    {session.roleOptions.map((option) => <option key={option.key} value={option.key}>{option.label}</option>)}
+                  </select>
+                </label>
+                <p className="mt-2 text-xs text-slate-400">
+                  {session.roleOptions.length
+                    ? 'Cambia la vista y los permisos durante esta sesión.'
+                    : 'El administrador puede asignarte roles adicionales en Usuarios.'}
+                </p>
+              </section>
 
-          <fieldset className="rounded-2xl bg-white/5 p-3">
-            <legend className="sr-only">Tema</legend>
-            <p className="mb-2 text-sm font-medium" aria-hidden="true">Tema</p>
-            <div className="grid grid-cols-2 gap-2">
-              {THEME_OPTIONS.map((option) => {
-                const Icon = THEME_ICONS[option.id]
-                return (
-                  <label key={option.id} title={option.hint} className={`flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-xs focus-within:ring-2 focus-within:ring-cyan-400 ${theme === option.id ? 'bg-cyan-400/15 ring-1 ring-cyan-400/50' : 'bg-white/5'}`}>
-                    <input type="radio" name="theme-mode" className="sr-only" checked={theme === option.id} onChange={() => void handleTheme(option.id)} />
-                    <Icon className="h-4 w-4 shrink-0 text-cyan-300" />
+              <fieldset className="rounded-2xl bg-white/5 p-3">
+                <legend className="sr-only">Tema</legend>
+                <p className="mb-2 text-sm font-medium" aria-hidden="true">Tema</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {THEME_OPTIONS.map((option) => {
+                    const Icon = THEME_ICONS[option.id]
+                    return (
+                      <label key={option.id} title={option.hint} className={`flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-xs focus-within:ring-2 focus-within:ring-cyan-400 ${theme === option.id ? 'bg-cyan-400/15 ring-1 ring-cyan-400/50' : 'bg-white/5'}`}>
+                        <input type="radio" name="theme-mode" className="sr-only" checked={theme === option.id} onChange={() => void handleTheme(option.id)} />
+                        <Icon className="h-4 w-4 shrink-0 text-cyan-300" />
+                        {option.label}
+                      </label>
+                    )
+                  })}
+                </div>
+                <p className="mt-2 text-xs text-slate-400">{THEME_OPTIONS.find((option) => option.id === theme)?.hint}.</p>
+              </fieldset>
+            </div>
+
+            <form className="grid content-start gap-3 rounded-2xl bg-white/5 p-3" onSubmit={(event) => { event.preventDefault(); handleContact() }}>
+              <p className="flex items-center gap-2 text-sm font-medium"><UserRound className="h-4 w-4 text-cyan-300" />Datos personales</p>
+              <Field label="Nombre"><input value={name} onChange={(event) => setName(event.target.value)} className="field" /></Field>
+              <Field label="Nombre de usuario"><input value={user?.username ?? ''} readOnly className="field opacity-70" /></Field>
+              <Field label="Teléfono" icon={<Phone className="h-3.5 w-3.5" />}><input value={phone} onChange={(event) => setPhone(event.target.value)} className="field" type="tel" placeholder="55 1234 5678" /></Field>
+              <Field label="Correo electrónico" icon={<Mail className="h-3.5 w-3.5" />}><input value={email} onChange={(event) => setEmail(event.target.value)} className="field" type="email" placeholder="nombre@correo.com" /></Field>
+              <Field label="Dirección" icon={<MapPin className="h-3.5 w-3.5" />}><textarea value={address} onChange={(event) => setAddress(event.target.value)} className="field" rows={2} placeholder="Calle, número y ciudad" /></Field>
+              <label className="flex items-center gap-2 text-sm text-slate-300">
+                <input type="checkbox" checked={notify} onChange={(event) => setNotify(event.target.checked)} />
+                Recibir notificaciones por correo
+              </label>
+              <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-60">Guardar mi cuenta</button>
+            </form>
+          </div>
+        ) : null}
+      </section>
+
+      <section className="overflow-hidden rounded-2xl bg-white/5">
+        <button type="button" aria-expanded={openSecurity} onClick={() => setOpenSecurity((open) => !open)} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-sm font-semibold">
+          <span>2. Seguridad y Acceso</span>
+          <ChevronDown className={`h-4 w-4 shrink-0 text-slate-300 transition ${openSecurity ? 'rotate-180' : ''}`} />
+        </button>
+        {openSecurity ? (
+          <div className="space-y-4 px-3 pb-3">
+            <section className="rounded-2xl bg-white/5 p-3">
+              <p className="mb-2 flex items-center gap-2 text-sm font-medium"><ShieldCheck className="h-4 w-4 text-cyan-300" />Bloqueo por inactividad</p>
+              <p className="mb-3 text-xs text-slate-400">El bloqueo pide solo tu PIN y conserva lo que tengas abierto, incluido el carrito.</p>
+              <div className="grid gap-2">
+                {IDLE_OPTIONS.map((option) => (
+                  <label key={option.id} className={`flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm ${idleLock === option.id ? 'bg-cyan-400/15 ring-1 ring-cyan-400/50' : 'bg-white/5'}`}>
+                    <input
+                      type="radio"
+                      name="idle-lock"
+                      className="sr-only"
+                      checked={idleLock === option.id}
+                      onChange={() => void run(() => updateOwnPreferences({ idleLockMinutes: option.id }), 'Bloqueo por inactividad actualizado.', 'No se pudo guardar el bloqueo.')}
+                    />
                     {option.label}
                   </label>
-                )
-              })}
-            </div>
-            <p className="mt-2 text-xs text-slate-400">{THEME_OPTIONS.find((option) => option.id === theme)?.hint}.</p>
-          </fieldset>
-
-        </div>
-
-        <div className="space-y-4">
-        <form className="grid content-start gap-3 rounded-2xl bg-white/5 p-3" onSubmit={(event) => { event.preventDefault(); handleContact() }}>
-          <p className="flex items-center gap-2 text-sm font-medium"><UserRound className="h-4 w-4 text-cyan-300" />Datos personales</p>
-          <Field label="Nombre"><input value={name} onChange={(event) => setName(event.target.value)} className="field" /></Field>
-          <Field label="Nombre de usuario"><input value={user?.username ?? ''} readOnly className="field opacity-70" /></Field>
-          <Field label="Teléfono" icon={<Phone className="h-3.5 w-3.5" />}><input value={phone} onChange={(event) => setPhone(event.target.value)} className="field" type="tel" placeholder="55 1234 5678" /></Field>
-          <Field label="Correo electrónico" icon={<Mail className="h-3.5 w-3.5" />}><input value={email} onChange={(event) => setEmail(event.target.value)} className="field" type="email" placeholder="nombre@correo.com" /></Field>
-          <Field label="Dirección" icon={<MapPin className="h-3.5 w-3.5" />}><textarea value={address} onChange={(event) => setAddress(event.target.value)} className="field" rows={2} placeholder="Calle, número y ciudad" /></Field>
-          <label className="flex items-center gap-2 text-sm text-slate-300">
-            <input type="checkbox" checked={notify} onChange={(event) => setNotify(event.target.checked)} />
-            Recibir notificaciones por correo
-          </label>
-          <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-60">Guardar mi cuenta</button>
-        </form>
-        <section className="rounded-2xl bg-white/5 p-3">
-          <p className="mb-2 flex items-center gap-2 text-sm font-medium"><ShieldCheck className="h-4 w-4 text-cyan-300" />Seguridad</p>
-          <p className="mb-3 text-xs text-slate-400">El bloqueo pide solo tu PIN y conserva lo que tengas abierto, incluido el carrito.</p>
-          <div className="grid gap-2">
-            {IDLE_OPTIONS.map((option) => (
-              <label key={option.id} className={`flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-sm ${idleLock === option.id ? 'bg-cyan-400/15 ring-1 ring-cyan-400/50' : 'bg-white/5'}`}>
-                <input
-                  type="radio"
-                  name="idle-lock"
-                  className="sr-only"
-                  checked={idleLock === option.id}
-                  onChange={() => void run(() => updateOwnPreferences({ idleLockMinutes: option.id }), 'Bloqueo por inactividad actualizado.', 'No se pudo guardar el bloqueo.')}
-                />
-                {option.label}
-              </label>
-            ))}
+                ))}
+              </div>
+            </section>
+            {passwordForm}
+            {pinForm}
           </div>
-        </section>
-        {passwordForm}
-        {pinForm}
-        </div>
-      </div>
+        ) : null}
+      </section>
     </div>
   )
 }

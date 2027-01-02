@@ -5,6 +5,7 @@ import { formatDateTime } from '../lib/dates'
 import { formatMoney } from '../lib/money'
 import { PAYMENT_LABELS, type AppSettings, type CashShift, type CreditPayment, type Sale, type TicketWidth } from '../types'
 import { TicketHeader, TicketPaper } from './TicketPaper'
+import { CreditTicketInstallments } from './CreditTicketInstallments'
 
 export function SaleAskTicket({ sale, settings, width }: { sale: Sale; settings: AppSettings; width: TicketWidth }) {
   return <TicketPaper id="ticket-print" sale={sale} settings={settings} width={width} />
@@ -27,6 +28,7 @@ export function CreditAskTicket({ payment, settings, width }: { payment: CreditP
       <p className="text-[12px]">Método: {PAYMENT_LABELS[payment.paymentMethod ?? 'cash']}</p>
       {payment.balanceBefore != null ? <p className="text-[11px]">Saldo anterior: {money(payment.balanceBefore)}</p> : null}
       {payment.balanceAfter != null ? <p className="text-[12px] font-semibold">Saldo pendiente: {money(payment.balanceAfter)}</p> : null}
+      <CreditTicketInstallments payment={payment} settings={settings} />
       {payment.note ? <p className="mt-1 text-[11px]">Nota: {payment.note}</p> : null}
       <div className="my-2 border-t border-dashed border-black/40" />
       <p className="text-center text-[11px]">Gracias por su pago</p>

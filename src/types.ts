@@ -1257,6 +1257,8 @@ export const PRICE_LABELS: Record<PriceMode, string> = {
 
 export type PayFrequency = 'weekly' | 'biweekly' | 'monthly'
 export type SalesBonusMode = 'percent' | 'goal'
+export type VacationRule = 'year' | 'days' | 'months'
+export type SalesBonusPayout = 'each' | 'year' | 'date'
 
 export const PAY_FREQUENCY_LABELS: Record<PayFrequency, string> = {
   weekly: 'Semanal',
@@ -1300,10 +1302,15 @@ export interface PayrollEmployee {
   startDate: string
   vacationEnabled: boolean
   vacationDays: number
+  vacationRule?: VacationRule
+  vacationEvery?: number
+  vacationEarn?: number
   salesBonusEnabled: boolean
   salesBonusMode: SalesBonusMode
   salesBonusValue: number
   salesGoal: number
+  salesBonusPayout?: SalesBonusPayout
+  salesBonusDate?: string
   overtimeEnabled: boolean
   overtimeRate: number
   overtimeHours?: number
@@ -1340,6 +1347,8 @@ export interface PayrollPayment {
   expenseId?: number
   paidBy: string
   createdAt: number
+  receivedAt?: number
+  receivedBy?: string
 }
 
 export type LeaveKind = 'vacation' | 'rest' | 'leave'

@@ -1,9 +1,9 @@
 import { assertAdmin, assertPermission, assertSignedIn } from '../lib/access'
 import { can, isAdmin } from '../lib/auth'
-import { fromDateInput, toDateInput } from '../lib/dates'
+import { toDateInput } from '../lib/dates'
 import { stockFinance } from '../lib/finance'
 import { roundMoney } from '../lib/money'
-import { companyValue, daysBetween, employeeSales, overtimeBonus, partnerShares, payrollCode, payrollSettings, payrollStatus, reinvestedShares, salesBonus, vacationBalance } from '../lib/payroll'
+import { companyValue, daysBetween, overtimeBonus, partnerShares, payrollCode, payrollSettings, payrollStatus, reinvestedShares, salesBonusDue, salesBonusPayoutOf, vacationBalance, vacationRuleOf } from '../lib/payroll'
 import type { AppUser, ExpenseMethod, LeaveKind, LeaveRequest, PayrollEmployee, PayrollPayment, PayrollSettings } from '../types'
 import { db, enqueueSync, getOpenShift, getSettings } from './database'
 
@@ -58,12 +58,21 @@ export async function savePayrollEmployee(input: Omit<PayrollEmployee, 'updatedA
   if (input.frequency !== 'weekly' && !day(input.payDay)) throw new Error('El día de pago debe estar entre 1 y 31.')
   if (input.frequency === 'biweekly' && (!day(input.secondPayDay) || input.secondPayDay <= input.payDay)) throw new Error('El segundo día de pago debe ser posterior al primero y estar entre 1 y 31.')
   if (!DATE.test(input.hireDate)) throw new Error('Indica la fecha de ingreso.')
-  if (input.vacationEnabled && !(input.vacationDays > 0 && input.vacationDays <= 365)) throw new Error('Indica los días de vacaciones por año.')
+  const vacationRule = vacationRuleOf(input)
+  const vacationEvery = Math.max(1, Math.round(input.vacationEvery ?? 1))
+  const vacationEarn = input.vacationEarn ?? (vacationRule === 'year' ? input.vacationDays : 1)
+  if (input.vacationEnabled) {
+    if (vacationRule === 'year' && !(input.vacationDays > 0 && input.vacationDays <= 365)) throw new Error('Indica los días de vacaciones por año.')
+    if (vacationRule !== 'year' && !(vacationEvery >= 1 && vacationEvery <= 365)) throw new Error('Indica cada cuántos días o meses se acumulan las vacaciones.')
+    if (vacationRule !== 'year' && !(vacationEarn > 0 && vacationEarn <= 365)) throw new Error('Indica cuántos días de descanso se acumulan.')
+  }
   const salesBonusEnabled = Boolean(userId) && input.salesBonusEnabled
+  const salesBonusPayout = salesBonusPayoutOf(input)
   if (salesBonusEnabled) {
     if (!(input.salesBonusValue > 0)) throw new Error('Indica el valor del bono por ventas.')
     if (input.salesBonusMode === 'percent' && input.salesBonusValue > 100) throw new Error('El bono por ventas no puede superar el 100%.')
     if (input.salesBonusMode === 'goal' && !(input.salesGoal > 0)) throw new Error('Indica la meta de ventas del bono.')
+    if (salesBonusPayout === 'date' && !DATE.test(input.salesBonusDate ?? '')) throw new Error('Elige en el calendario la fecha de entrega del bono.')
   }
   if (input.overtimeEnabled && !(input.overtimeRate > 0)) throw new Error('Indica el pago por hora extra.')
   const today = toDateInput(Date.now())
@@ -77,6 +86,12 @@ export async function savePayrollEmployee(input: Omit<PayrollEmployee, 'updatedA
     phone,
     email,
     salesBonusEnabled,
+    vacationRule: input.vacationEnabled ? vacationRule : undefined,
+    vacationEvery: input.vacationEnabled && vacationRule !== 'year' ? vacationEvery : undefined,
+    vacationEarn: input.vacationEnabled && vacationRule !== 'year' ? vacationEarn : undefined,
+    vacationDays: input.vacationEnabled && vacationRule !== 'year' ? vacationEarn : input.vacationDays,
+    salesBonusPayout: salesBonusEnabled ? salesBonusPayout : undefined,
+    salesBonusDate: salesBonusEnabled && salesBonusPayout === 'date' ? input.salesBonusDate : undefined,
     salary: roundMoney(input.salary),
     startDate: current && !scheduleChanged ? current.startDate : today,
     overtimeHours: input.overtimeEnabled ? current?.overtimeHours : undefined,
@@ -109,9 +124,11 @@ export async function payEmployee(input: { employeeId: number; payDate: string; 
     const history = employee.userId ? await db.payrollPayments.where('userId').equals(employee.userId).toArray() : await db.payrollPayments.where('employeeId').equals(employee.id).toArray()
     const status = payrollStatus(employee, history)
     if (status.payDate !== input.payDate) throw new Error('Este periodo de nómina ya fue pagado.')
-    const sales = await db.sales.where('createdAt').between(fromDateInput(status.periodFrom), fromDateInput(status.periodTo, true), true, true).toArray()
-    const salesTotal = employeeSales(employee, sales, await db.returns.toArray(), status.periodFrom, status.periodTo)
-    const bonus = salesBonus(employee, salesTotal)
+    const sales = await db.sales.toArray()
+    const returns = await db.returns.toArray()
+    const due = salesBonusDue(employee, sales, returns, history, status.periodFrom, status.periodTo, status.payDate)
+    const salesTotal = due.salesTotal
+    const bonus = due.bonus
     const hours = employee.overtimeEnabled ? roundMoney(input.overtimeHours) : 0
     const overtime = overtimeBonus(employee, hours)
     const extraBonus = roundMoney(input.extraBonus)
@@ -141,6 +158,18 @@ export async function payEmployee(input: { employeeId: number; payDate: string; 
     await db.payrollEmployees.update(employee.id, { overtimeHours: undefined })
     return payment
   })
+}
+
+export async function confirmPayrollReceived(id: number): Promise<void> {
+  const actor = assertSignedIn()
+  await enabled()
+  const payment = await db.payrollPayments.get(id)
+  if (!payment?.id || payment.kind !== 'employee') throw new Error('Este pago de nómina ya no está disponible.')
+  if (!actor.id || payment.userId !== actor.id) throw new Error('Solo puedes confirmar tus propios pagos.')
+  if (payment.receivedAt) return
+  await db.payrollPayments.update(payment.id, { receivedAt: Date.now(), receivedBy: actor.name })
+  const { flushCloudSoon } = await import('./sync')
+  flushCloudSoon()
 }
 
 export async function voidEmployeePayment(id: number): Promise<void> {

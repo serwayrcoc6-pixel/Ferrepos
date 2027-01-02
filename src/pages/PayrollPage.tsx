@@ -145,6 +145,7 @@ export function PayrollPage() {
                     <p className="font-semibold">{payrollCode(item.id)} · {item.name} · {money(item.total)}</p>
                     <p className="text-xs text-slate-400">{formatDateTime(item.createdAt, settings.locale)} · Periodo {rangeLabel(item.periodFrom, item.periodTo, settings.locale)}</p>
                     <p className="text-xs text-slate-400">{item.kind === 'partner' ? `${item.reinvested ? 'Reinversión' : 'Retiro'} de socio · Acciones ${item.shareBefore}% → ${item.shareAfter}%` : `Salario ${money(item.base)} · Bonos ${money(totalBonus(item))}${item.deductions ? ` · Deducciones ${money(item.deductions)}` : ''}`}</p>
+                    {item.kind === 'employee' ? <p className={`text-xs ${item.receivedAt ? 'text-cyan-200' : 'text-orange-300'}`}>{item.receivedAt ? `Recibido el ${formatDateTime(item.receivedAt, settings.locale)}${item.receivedBy ? ` · ${item.receivedBy}` : ''}` : 'Pendiente de confirmación del empleado'}</p> : null}
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {canExport ? <>

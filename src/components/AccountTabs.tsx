@@ -3,7 +3,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Receipt, UserRound } from 'luc
 import { useEffect, useState, type FormEvent } from 'react'
 import { useSession } from '../context/SessionContext'
 import { db, getSettings } from '../db/database'
-import { markLeaveSeen, requestLeave } from '../db/payroll'
+import { confirmPayrollReceived, markLeaveSeen, requestLeave } from '../db/payroll'
 import { formatDateTime, fromDateInput, toDateInput } from '../lib/dates'
 import { formatMoney, roundMoney } from '../lib/money'
 import { bonusLabel, daysBetween, payrollCode, payrollStatus, rangeLabel, scheduleLabel, shortDate, totalBonus, vacationBalance } from '../lib/payroll'
@@ -61,6 +61,8 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
 function MyPayroll({ settings, wide }: { settings: AppSettings; wide: boolean }) {
   const data = useMine()
   const [receipt, setReceipt] = useState<PayrollPayment | null>(null)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
   const payments = data?.payments ?? []
   const page = useShowMore(payments, wide ? 10 : 5)
   if (!data) return <p className="text-sm text-slate-400">Cargando tus pagos…</p>
@@ -83,11 +85,13 @@ function MyPayroll({ settings, wide }: { settings: AppSettings; wide: boolean })
         <Stat label="Total pagado" value={money(paid)} hint={`${payments.length} ${payments.length === 1 ? 'pago' : 'pagos'}`} />
         <Stat label="Bonos recibidos" value={money(bonuses)} />
         <div className={wide ? '' : 'col-span-2'}>
-          <Stat label="Vacaciones acumuladas" value={vacation ? `${vacation.available} días` : 'No aplica'} hint={vacation ? `${vacation.accrued} acumulados · ${vacation.used} usados · ${vacation.perYear} por año` : undefined} />
+          <Stat label="Vacaciones acumuladas" value={vacation ? `${vacation.available} días` : 'No aplica'} hint={vacation ? `${vacation.accrued} acumulados · ${vacation.used} usados · ${vacation.ruleLabel}` : undefined} />
         </div>
       </div>
       <div>
         <h3 className="mb-2 text-sm font-semibold">Historial de pagos</h3>
+        {error ? <p role="alert" className="mb-2 text-sm text-orange-300">{error}</p> : null}
+        {notice ? <p role="status" className="mb-2 text-sm text-cyan-200">{notice}</p> : null}
         {payments.length === 0 ? <p className="py-6 text-center text-sm text-slate-400">Aún no tienes pagos registrados.</p> : (
           <ul className="space-y-2" aria-label="Mis pagos">
             {page.page.map((item) => (
@@ -96,8 +100,14 @@ function MyPayroll({ settings, wide }: { settings: AppSettings; wide: boolean })
                   <p className="text-sm font-semibold">{money(item.total)} <span className="text-xs font-normal text-slate-400">{payrollCode(item.id)}</span></p>
                   <p className="text-xs text-slate-400">{formatDateTime(item.createdAt, settings.locale)} · {rangeLabel(item.periodFrom, item.periodTo, settings.locale)}</p>
                   <p className="text-xs text-slate-400">Salario {money(item.base)}{totalBonus(item) ? ` · Bonos ${money(totalBonus(item))}` : ''}{item.deductions ? ` · Deducciones ${money(item.deductions)}` : ''}</p>
+                  {item.receivedAt ? <p className="text-xs text-cyan-200">Recibí mi pago el {formatDateTime(item.receivedAt, settings.locale)}</p> : <p className="text-xs text-orange-300">Pendiente de confirmar</p>}
                 </div>
-                <button type="button" onClick={() => setReceipt(item)} className="rounded-xl bg-white/10 px-3 py-2 text-xs">Ver comprobante</button>
+                <div className="flex flex-wrap gap-2">
+                  {!item.receivedAt && item.id ? (
+                    <button type="button" onClick={() => { setError(''); setNotice(''); void confirmPayrollReceived(item.id!).then(() => setNotice('Pago marcado como recibido.'), (err: unknown) => setError(err instanceof Error ? err.message : 'No se pudo confirmar el pago.')) }} className="rounded-xl bg-cyan-400 px-3 py-2 text-xs font-semibold text-slate-950">Marcar como recibido / Confirmar pago</button>
+                  ) : null}
+                  <button type="button" onClick={() => setReceipt(item)} className="rounded-xl bg-white/10 px-3 py-2 text-xs">Ver comprobante</button>
+                </div>
               </li>
             ))}
           </ul>

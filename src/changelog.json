@@ -1,11 +1,12 @@
 {
-  "version": "0.1.60",
-  "appVersion": "0060",
+  "version": "0.1.61",
+  "appVersion": "0061",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "Diseño de PDF deja solo el logotipo principal a color; el logotipo térmico en blanco y negro queda únicamente en Ticket y Documentos.",
-    "El ticket muestra con claridad los puntos ganados y el saldo total actualizado después de la compra.",
-    "Si borras la referencia al pie del ticket, esa línea deja de aparecer.",
-    "Al activar Envío a domicilio en el Punto de Venta, el flete queda en Por zona y el cajero puede cambiarlo."
+    "El ticket de crédito y el comprobante de abono muestran en negrita el número de cuota y la fecha de pago.",
+    "El Cambio del carrito en Punto de Venta se ve más grande y con mayor contraste.",
+    "La nómina permite reglas de vacaciones por días trabajados o meses cumplidos, y el bono por ventas se puede pagar cada mes, a fin de año o en una fecha específica.",
+    "El empleado puede confirmar en Mis Nóminas y Pagos que recibió su pago, y el administrador ve esa confirmación.",
+    "Mi cuenta → Perfil queda organizado en Datos personales y Tema, y Seguridad y Acceso."
   ]
 }
