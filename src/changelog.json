@@ -1,10 +1,10 @@
 {
-  "version": "0.1.51",
-  "appVersion": "0051",
+  "version": "0.1.52",
+  "appVersion": "0052",
   "title": "Nuevas mejoras y errores corregidos",
   "items": [
-    "Guardar o generar una contraseña en Usuarios llama primero a la nube por esa sola cuenta, sin esperar la sincronización general.",
-    "La sincronización de usuarios ya no reescribe hashes de contraseña ni PIN, y envía los perfiles en lotes pequeños.",
-    "Si la casilla de cambiar contraseña al entrar está marcada, el empleado ve Actualiza tu contraseña temporal aunque entre con su tarjeta y el PIN."
+    "Guardar o sincronizar usuarios ya no falla por el error SQL de local_id ambiguo.",
+    "Editar usuario tiene una sola sección de contraseña: escribirla, generar una temporal, copiarla o enviarla, y pedir el cambio al entrar.",
+    "Si el empleado entra con su tarjeta y el PIN, FerrePOS revisa en la nube si debe cambiar la contraseña y muestra esa pantalla antes de operar."
   ]
 }

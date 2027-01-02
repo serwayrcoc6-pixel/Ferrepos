@@ -154,6 +154,20 @@ export async function changeOwnEmployeePassword(input: {
   return profile as Record<string, unknown>
 }
 
+export async function fetchMustChangePassword(identifier: string, pin: string): Promise<boolean | null> {
+  const supabase = getSupabase()
+  if (!supabase) return null
+  const { data, error } = await supabase.rpc('employee_must_change_password', {
+    p_identifier: identifier.trim(),
+    p_pin: pin.trim(),
+  })
+  if (error) return null
+  const profile = typeof data === 'string' ? JSON.parse(data) as unknown : data
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return null
+  const flag = (profile as { debe_cambiar_password?: unknown }).debe_cambiar_password
+  return typeof flag === 'boolean' ? flag : null
+}
+
 export async function loginEmployeeProfile(identifier: string, password: string, pin: string): Promise<Record<string, unknown>> {
   const supabase = requireSupabase()
   const { data, error } = await supabase.rpc('login_employee_profile', {

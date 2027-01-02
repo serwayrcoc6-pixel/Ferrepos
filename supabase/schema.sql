@@ -1791,11 +1791,11 @@ declare
     'categories', 'warehouses', 'warehouse_stocks', 'stock_moves',
     'combos', 'warranties', 'campaigns', 'settings'
   ];
-  payload jsonb;
-  local_id bigint;
-  saved jsonb;
-  existing public.users%rowtype;
-  incoming_extra jsonb;
+  v_payload jsonb;
+  v_local_id bigint;
+  v_saved jsonb;
+  v_existing public.users%rowtype;
+  v_incoming_extra jsonb;
 begin
   if not (p_table = any(allowed)) then
     raise exception 'Tabla no permitida.';
@@ -1805,65 +1805,65 @@ begin
   if assigned is null then
     raise exception 'El empleado no tiene un negocio asignado.';
   end if;
-  payload := coalesce(p_row, '{}'::jsonb) || jsonb_build_object('negocio_id', assigned, 'pendiente_sincronizar', false, 'updated_at', now());
+  v_payload := coalesce(p_row, '{}'::jsonb) || jsonb_build_object('negocio_id', assigned, 'pendiente_sincronizar', false, 'updated_at', now());
   if p_table = 'settings' then
-    payload := payload || jsonb_build_object('id', coalesce(nullif(payload ->> 'id', ''), assigned::text));
-    delete from public.settings where id = payload ->> 'id' or negocio_id = assigned;
-    insert into public.settings select * from jsonb_populate_record(null::public.settings, payload)
-    returning to_jsonb(public.settings.*) into saved;
-    return coalesce(saved, payload);
+    v_payload := v_payload || jsonb_build_object('id', coalesce(nullif(v_payload ->> 'id', ''), assigned::text));
+    delete from public.settings as s where s.id = v_payload ->> 'id' or s.negocio_id = assigned;
+    insert into public.settings select * from jsonb_populate_record(null::public.settings, v_payload)
+    returning to_jsonb(public.settings.*) into v_saved;
+    return coalesce(v_saved, v_payload);
   end if;
-  local_id := nullif(payload ->> 'local_id', '')::bigint;
+  v_local_id := nullif(v_payload ->> 'local_id', '')::bigint;
   if p_table = 'users' then
-    payload := payload - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt';
-    incoming_extra := coalesce(payload -> 'extra_data', '{}'::jsonb) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt' - 'temp_password' - 'access_pin';
-    select * into existing
-    from public.users
-    where negocio_id = assigned
+    v_payload := v_payload - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt';
+    v_incoming_extra := coalesce(v_payload -> 'extra_data', '{}'::jsonb) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt' - 'temp_password' - 'access_pin';
+    select * into v_existing
+    from public.users as u
+    where u.negocio_id = assigned
       and (
-        (local_id is not null and public.users.local_id = local_id)
-        or (payload ->> 'username' is not null and lower(username) = lower(payload ->> 'username'))
+        (v_local_id is not null and u.local_id = v_local_id)
+        or (v_payload ->> 'username' is not null and lower(u.username) = lower(v_payload ->> 'username'))
       )
-    order by updated_at desc nulls last
+    order by u.updated_at desc nulls last
     limit 1;
-    if existing.id is not null then
-      update public.users
-      set name = coalesce(nullif(payload ->> 'name', ''), name),
-          role = coalesce(nullif(payload ->> 'role', ''), role),
-          role_id = coalesce(nullif(payload ->> 'role_id', '')::bigint, role_id),
-          role_name = coalesce(payload ->> 'role_name', role_name),
-          permissions = coalesce(payload -> 'permissions', permissions),
-          extra_role_ids = coalesce(payload -> 'extra_role_ids', extra_role_ids),
-          active = coalesce((payload ->> 'active')::boolean, active),
-          phone = coalesce(payload ->> 'phone', phone),
-          address = coalesce(payload ->> 'address', address),
-          email = coalesce(payload ->> 'email', email),
-          email_notifications = coalesce((payload ->> 'email_notifications')::boolean, email_notifications),
-          pin_length = coalesce(nullif(payload ->> 'pin_length', '')::integer, pin_length),
-          debe_cambiar_password = coalesce((payload ->> 'debe_cambiar_password')::boolean, debe_cambiar_password),
-          extra_data = (coalesce(extra_data, '{}'::jsonb) || incoming_extra)
+    if v_existing.id is not null then
+      update public.users as u
+      set name = coalesce(nullif(v_payload ->> 'name', ''), u.name),
+          role = coalesce(nullif(v_payload ->> 'role', ''), u.role),
+          role_id = coalesce(nullif(v_payload ->> 'role_id', '')::bigint, u.role_id),
+          role_name = coalesce(v_payload ->> 'role_name', u.role_name),
+          permissions = coalesce(v_payload -> 'permissions', u.permissions),
+          extra_role_ids = coalesce(v_payload -> 'extra_role_ids', u.extra_role_ids),
+          active = coalesce((v_payload ->> 'active')::boolean, u.active),
+          phone = coalesce(v_payload ->> 'phone', u.phone),
+          address = coalesce(v_payload ->> 'address', u.address),
+          email = coalesce(v_payload ->> 'email', u.email),
+          email_notifications = coalesce((v_payload ->> 'email_notifications')::boolean, u.email_notifications),
+          pin_length = coalesce(nullif(v_payload ->> 'pin_length', '')::integer, u.pin_length),
+          debe_cambiar_password = coalesce((v_payload ->> 'debe_cambiar_password')::boolean, u.debe_cambiar_password),
+          extra_data = (coalesce(u.extra_data, '{}'::jsonb) || v_incoming_extra)
             || jsonb_strip_nulls(jsonb_build_object(
-              'password_hash', extra_data -> 'password_hash',
-              'password_salt', extra_data -> 'password_salt',
-              'pin_hash', extra_data -> 'pin_hash',
-              'pin_salt', extra_data -> 'pin_salt'
+              'password_hash', u.extra_data -> 'password_hash',
+              'password_salt', u.extra_data -> 'password_salt',
+              'pin_hash', u.extra_data -> 'pin_hash',
+              'pin_salt', u.extra_data -> 'pin_salt'
             )),
           pendiente_sincronizar = false,
           updated_at = now()
-      where id = existing.id
-      returning to_jsonb(public.users.*) into saved;
-      return coalesce(saved, payload);
+      where u.id = v_existing.id
+      returning to_jsonb(u.*) into v_saved;
+      return coalesce(v_saved, v_payload);
     end if;
-    payload := payload || jsonb_build_object('extra_data', incoming_extra);
+    v_payload := v_payload || jsonb_build_object('extra_data', v_incoming_extra);
   end if;
-  if local_id is not null then
-    execute format('delete from public.%I where negocio_id = $1 and local_id = $2', p_table) using assigned, local_id;
+  if v_local_id is not null then
+    execute format('delete from public.%I where negocio_id = $1 and local_id = $2', p_table) using assigned, v_local_id;
   end if;
   execute format(
     'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1) returning to_jsonb(%I.*)',
     p_table, p_table, p_table
-  ) into saved using payload;
-  return coalesce(saved, payload);
+  ) into v_saved using v_payload;
+  return coalesce(v_saved, v_payload);
 end;
 $$;
 
@@ -1941,90 +1941,90 @@ set search_path = public, extensions
 set statement_timeout = '30s'
 as $$
 declare
-  assigned uuid;
-  updated_count integer := 0;
-  remote public.users%rowtype;
-  target_id uuid;
-  next_password_hash text;
-  next_pin_hash text;
+  v_negocio_id uuid;
+  v_updated_count integer := 0;
+  v_remote public.users%rowtype;
+  v_user_id uuid;
+  v_password_hash text;
+  v_pin_hash text;
 begin
   if auth.uid() is null then
     raise exception 'Inicia sesión para guardar el acceso.';
   end if;
-  assigned := public.current_negocio_id();
-  if assigned is null then
+  v_negocio_id := public.current_negocio_id();
+  if v_negocio_id is null then
     raise exception 'No se encontró el negocio de esta sesión.';
   end if;
   if not exists (
     select 1
-    from public.users
-    where negocio_id = assigned
-      and active is not false
-      and (primary_admin or role = 'admin')
-      and email is not null
-      and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    from public.users as u
+    where u.negocio_id = v_negocio_id
+      and u.active is not false
+      and (u.primary_admin or u.role = 'admin')
+      and u.email is not null
+      and lower(u.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
   ) then
     raise exception 'Solo un administrador puede guardar la contraseña y el PIN.';
   end if;
   if coalesce(trim(p_password), '') <> '' then
-    next_password_hash := extensions.crypt(trim(p_password), extensions.gen_salt('bf', 8));
+    v_password_hash := extensions.crypt(trim(p_password), extensions.gen_salt('bf', 8));
   end if;
   if coalesce(trim(p_pin), '') <> '' then
-    next_pin_hash := extensions.crypt(trim(p_pin), extensions.gen_salt('bf', 8));
+    v_pin_hash := extensions.crypt(trim(p_pin), extensions.gen_salt('bf', 8));
   end if;
-  select id into target_id
-  from public.users
-  where negocio_id = assigned
+  select u.id into v_user_id
+  from public.users as u
+  where u.negocio_id = v_negocio_id
     and (
-      (p_email is not null and email is not null and lower(trim(email)) = lower(trim(p_email)))
-      or (p_username is not null and lower(trim(username)) = lower(trim(p_username)))
-      or (p_local_id is not null and local_id = p_local_id)
+      (p_email is not null and u.email is not null and lower(trim(u.email)) = lower(trim(p_email)))
+      or (p_username is not null and lower(trim(u.username)) = lower(trim(p_username)))
+      or (p_local_id is not null and u.local_id = p_local_id)
     )
-  order by updated_at desc nulls last
+  order by u.updated_at desc nulls last
   limit 1;
-  if target_id is null then
+  if v_user_id is null then
     raise exception 'No encontramos ese usuario en la nube para guardar el acceso.';
   end if;
-  update public.users
-  set password_salt = case when next_password_hash is null then password_salt else 'bcrypt' end,
-      password_hash = coalesce(next_password_hash, password_hash),
-      pin_salt = case when next_pin_hash is null then pin_salt else 'bcrypt' end,
-      pin_hash = coalesce(next_pin_hash, pin_hash),
-      pin_length = coalesce(p_pin_length, pin_length),
-      debe_cambiar_password = coalesce(p_debe_cambiar_password, debe_cambiar_password),
-      extra_data = (coalesce(extra_data, '{}'::jsonb) - 'temp_password' - 'access_pin')
+  update public.users as u
+  set password_salt = case when v_password_hash is null then u.password_salt else 'bcrypt' end,
+      password_hash = coalesce(v_password_hash, u.password_hash),
+      pin_salt = case when v_pin_hash is null then u.pin_salt else 'bcrypt' end,
+      pin_hash = coalesce(v_pin_hash, u.pin_hash),
+      pin_length = coalesce(p_pin_length, u.pin_length),
+      debe_cambiar_password = coalesce(p_debe_cambiar_password, u.debe_cambiar_password),
+      extra_data = (coalesce(u.extra_data, '{}'::jsonb) - 'temp_password' - 'access_pin')
         || coalesce(p_extra_data, '{}'::jsonb)
         || jsonb_build_object(
-          'password_salt', case when next_password_hash is null then coalesce(extra_data ->> 'password_salt', password_salt) else 'bcrypt' end,
-          'password_hash', coalesce(next_password_hash, password_hash),
-          'pin_salt', case when next_pin_hash is null then coalesce(extra_data ->> 'pin_salt', pin_salt) else 'bcrypt' end,
-          'pin_hash', coalesce(next_pin_hash, pin_hash)
+          'password_salt', case when v_password_hash is null then coalesce(u.extra_data ->> 'password_salt', u.password_salt) else 'bcrypt' end,
+          'password_hash', coalesce(v_password_hash, u.password_hash),
+          'pin_salt', case when v_pin_hash is null then coalesce(u.extra_data ->> 'pin_salt', u.pin_salt) else 'bcrypt' end,
+          'pin_hash', coalesce(v_pin_hash, u.pin_hash)
         ),
       updated_at = now()
-  where id = target_id;
-  get diagnostics updated_count = row_count;
-  if updated_count = 0 then
+  where u.id = v_user_id;
+  get diagnostics v_updated_count = row_count;
+  if v_updated_count = 0 then
     raise exception 'No encontramos ese usuario en la nube para guardar el acceso.';
   end if;
-  select * into remote
-  from public.users
-  where id = target_id;
-  if next_password_hash is not null and remote.password_hash is distinct from extensions.crypt(trim(p_password), remote.password_hash) then
+  select * into v_remote
+  from public.users as u
+  where u.id = v_user_id;
+  if v_password_hash is not null and v_remote.password_hash is distinct from extensions.crypt(trim(p_password), v_remote.password_hash) then
     raise exception 'La nube no pudo verificar la contraseña recién guardada.';
   end if;
-  if next_pin_hash is not null and remote.pin_hash is distinct from extensions.crypt(trim(p_pin), remote.pin_hash) then
+  if v_pin_hash is not null and v_remote.pin_hash is distinct from extensions.crypt(trim(p_pin), v_remote.pin_hash) then
     raise exception 'La nube no pudo verificar el PIN recién guardado.';
   end if;
   return jsonb_build_object(
-    'updated', updated_count,
-    'username', remote.username,
-    'email', remote.email,
-    'password_hash', remote.password_hash,
-    'password_salt', remote.password_salt,
-    'pin_hash', remote.pin_hash,
-    'pin_salt', remote.pin_salt,
-    'debe_cambiar_password', remote.debe_cambiar_password,
-    'extra_data', remote.extra_data
+    'updated', v_updated_count,
+    'username', v_remote.username,
+    'email', v_remote.email,
+    'password_hash', v_remote.password_hash,
+    'password_salt', v_remote.password_salt,
+    'pin_hash', v_remote.pin_hash,
+    'pin_salt', v_remote.pin_salt,
+    'debe_cambiar_password', v_remote.debe_cambiar_password,
+    'extra_data', v_remote.extra_data
   );
 end;
 $$;
@@ -2042,38 +2042,38 @@ set search_path = public, extensions
 set statement_timeout = '30s'
 as $$
 declare
-  profile jsonb;
-  target_id uuid;
-  next_hash text;
-  remote public.users%rowtype;
+  v_profile jsonb;
+  v_user_id uuid;
+  v_password_hash text;
+  v_remote public.users%rowtype;
 begin
   if length(trim(coalesce(p_new_password, ''))) < 6 then
     raise exception 'La contraseña debe tener al menos 6 caracteres.';
   end if;
-  profile := public.login_employee_profile(p_identifier, p_password, p_pin);
-  target_id := nullif(profile ->> 'id', '')::uuid;
-  if target_id is null then
+  v_profile := public.login_employee_profile(p_identifier, p_password, p_pin);
+  v_user_id := nullif(v_profile ->> 'id', '')::uuid;
+  if v_user_id is null then
     raise exception 'No encontramos tu usuario para guardar la contraseña.';
   end if;
-  next_hash := extensions.crypt(trim(p_new_password), extensions.gen_salt('bf', 8));
-  update public.users
-  set password_hash = next_hash,
+  v_password_hash := extensions.crypt(trim(p_new_password), extensions.gen_salt('bf', 8));
+  update public.users as u
+  set password_hash = v_password_hash,
       password_salt = 'bcrypt',
       debe_cambiar_password = false,
-      extra_data = (coalesce(extra_data, '{}'::jsonb) - 'temp_password')
-        || jsonb_build_object('password_salt', 'bcrypt', 'password_hash', next_hash),
+      extra_data = (coalesce(u.extra_data, '{}'::jsonb) - 'temp_password')
+        || jsonb_build_object('password_salt', 'bcrypt', 'password_hash', v_password_hash),
       updated_at = now()
-  where id = target_id;
-  select * into remote from public.users where id = target_id;
-  if remote.password_hash is distinct from extensions.crypt(trim(p_new_password), remote.password_hash) then
+  where u.id = v_user_id;
+  select * into v_remote from public.users as u where u.id = v_user_id;
+  if v_remote.password_hash is distinct from extensions.crypt(trim(p_new_password), v_remote.password_hash) then
     raise exception 'La nube no pudo verificar la contraseña recién guardada.';
   end if;
   return jsonb_build_object(
-    'id', remote.id,
-    'username', remote.username,
-    'email', remote.email,
-    'password_hash', remote.password_hash,
-    'password_salt', remote.password_salt,
+    'id', v_remote.id,
+    'username', v_remote.username,
+    'email', v_remote.email,
+    'password_hash', v_remote.password_hash,
+    'password_salt', v_remote.password_salt,
     'debe_cambiar_password', false
   );
 end;
@@ -2104,105 +2104,105 @@ set search_path = public
 set statement_timeout = '30s'
 as $$
 declare
-  assigned uuid;
-  payload jsonb;
-  local_id bigint;
-  existing public.users%rowtype;
-  incoming_extra jsonb;
-  saved jsonb;
+  v_negocio_id uuid;
+  v_payload jsonb;
+  v_local_id bigint;
+  v_existing public.users%rowtype;
+  v_extra jsonb;
+  v_saved jsonb;
 begin
   if auth.uid() is null then
     raise exception 'Inicia sesión para guardar el usuario.';
   end if;
-  assigned := public.current_negocio_id();
-  if assigned is null then
+  v_negocio_id := public.current_negocio_id();
+  if v_negocio_id is null then
     raise exception 'No se encontró el negocio de esta sesión.';
   end if;
   if not exists (
     select 1
-    from public.users
-    where negocio_id = assigned
-      and active is not false
-      and (primary_admin or role = 'admin')
-      and email is not null
-      and lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+    from public.users as u
+    where u.negocio_id = v_negocio_id
+      and u.active is not false
+      and (u.primary_admin or u.role = 'admin')
+      and u.email is not null
+      and lower(u.email) = lower(coalesce(auth.jwt() ->> 'email', ''))
   ) then
     raise exception 'Solo un administrador puede guardar usuarios.';
   end if;
-  payload := coalesce(p_row, '{}'::jsonb) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt';
-  payload := payload || jsonb_build_object('negocio_id', assigned, 'pendiente_sincronizar', false, 'updated_at', now());
-  incoming_extra := coalesce(payload -> 'extra_data', '{}'::jsonb) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt' - 'temp_password' - 'access_pin';
-  local_id := nullif(payload ->> 'local_id', '')::bigint;
-  select * into existing
-  from public.users
-  where negocio_id = assigned
+  v_payload := coalesce(p_row, '{}'::jsonb) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt';
+  v_payload := v_payload || jsonb_build_object('negocio_id', v_negocio_id, 'pendiente_sincronizar', false, 'updated_at', now());
+  v_extra := coalesce(v_payload -> 'extra_data', '{}'::jsonb) - 'password_hash' - 'password_salt' - 'pin_hash' - 'pin_salt' - 'temp_password' - 'access_pin';
+  v_local_id := nullif(v_payload ->> 'local_id', '')::bigint;
+  select * into v_existing
+  from public.users as u
+  where u.negocio_id = v_negocio_id
     and (
-      (local_id is not null and public.users.local_id = local_id)
-      or (payload ->> 'email' is not null and email is not null and lower(email) = lower(payload ->> 'email'))
-      or (payload ->> 'username' is not null and lower(username) = lower(payload ->> 'username'))
+      (v_local_id is not null and u.local_id = v_local_id)
+      or (v_payload ->> 'email' is not null and u.email is not null and lower(u.email) = lower(v_payload ->> 'email'))
+      or (v_payload ->> 'username' is not null and lower(u.username) = lower(v_payload ->> 'username'))
     )
-  order by updated_at desc nulls last
+  order by u.updated_at desc nulls last
   limit 1;
-  if existing.id is not null then
-    update public.users
-    set local_id = coalesce(nullif(payload ->> 'local_id', '')::bigint, local_id),
-        name = coalesce(nullif(payload ->> 'name', ''), name),
-        username = coalesce(nullif(payload ->> 'username', ''), username),
-        role = coalesce(nullif(payload ->> 'role', ''), role),
-        role_id = coalesce(nullif(payload ->> 'role_id', '')::bigint, role_id),
-        role_name = coalesce(payload ->> 'role_name', role_name),
-        primary_admin = coalesce((payload ->> 'primary_admin')::boolean, primary_admin),
-        permissions = coalesce(payload -> 'permissions', permissions),
-        extra_role_ids = coalesce(payload -> 'extra_role_ids', extra_role_ids),
-        active = coalesce((payload ->> 'active')::boolean, active),
-        phone = coalesce(payload ->> 'phone', phone),
-        address = coalesce(payload ->> 'address', address),
-        email = coalesce(payload ->> 'email', email),
-        email_notifications = coalesce((payload ->> 'email_notifications')::boolean, email_notifications),
-        pin_length = coalesce(nullif(payload ->> 'pin_length', '')::integer, pin_length),
-        debe_cambiar_password = coalesce((payload ->> 'debe_cambiar_password')::boolean, debe_cambiar_password),
-        extra_data = (coalesce(extra_data, '{}'::jsonb) || incoming_extra)
+  if v_existing.id is not null then
+    update public.users as u
+    set local_id = coalesce(v_local_id, u.local_id),
+        name = coalesce(nullif(v_payload ->> 'name', ''), u.name),
+        username = coalesce(nullif(v_payload ->> 'username', ''), u.username),
+        role = coalesce(nullif(v_payload ->> 'role', ''), u.role),
+        role_id = coalesce(nullif(v_payload ->> 'role_id', '')::bigint, u.role_id),
+        role_name = coalesce(v_payload ->> 'role_name', u.role_name),
+        primary_admin = coalesce((v_payload ->> 'primary_admin')::boolean, u.primary_admin),
+        permissions = coalesce(v_payload -> 'permissions', u.permissions),
+        extra_role_ids = coalesce(v_payload -> 'extra_role_ids', u.extra_role_ids),
+        active = coalesce((v_payload ->> 'active')::boolean, u.active),
+        phone = coalesce(v_payload ->> 'phone', u.phone),
+        address = coalesce(v_payload ->> 'address', u.address),
+        email = coalesce(v_payload ->> 'email', u.email),
+        email_notifications = coalesce((v_payload ->> 'email_notifications')::boolean, u.email_notifications),
+        pin_length = coalesce(nullif(v_payload ->> 'pin_length', '')::integer, u.pin_length),
+        debe_cambiar_password = coalesce((v_payload ->> 'debe_cambiar_password')::boolean, u.debe_cambiar_password),
+        extra_data = (coalesce(u.extra_data, '{}'::jsonb) || v_extra)
           || jsonb_strip_nulls(jsonb_build_object(
-            'password_hash', extra_data -> 'password_hash',
-            'password_salt', extra_data -> 'password_salt',
-            'pin_hash', extra_data -> 'pin_hash',
-            'pin_salt', extra_data -> 'pin_salt'
+            'password_hash', u.extra_data -> 'password_hash',
+            'password_salt', u.extra_data -> 'password_salt',
+            'pin_hash', u.extra_data -> 'pin_hash',
+            'pin_salt', u.extra_data -> 'pin_salt'
           )),
         pendiente_sincronizar = false,
         updated_at = now()
-    where id = existing.id
-    returning to_jsonb(public.users.*) into saved;
-    return saved;
+    where u.id = v_existing.id
+    returning to_jsonb(u.*) into v_saved;
+    return v_saved;
   end if;
-  insert into public.users (
+  insert into public.users as u (
     local_id, name, username, role, role_id, role_name, primary_admin, permissions, extra_role_ids,
     phone, address, email, email_notifications, pin_length, debe_cambiar_password, negocio_id,
     pendiente_sincronizar, extra_data, active, created_at, updated_at
   ) values (
-    local_id,
-    coalesce(nullif(payload ->> 'name', ''), payload ->> 'username', 'Usuario'),
-    coalesce(nullif(payload ->> 'username', ''), 'usuario'),
-    coalesce(nullif(payload ->> 'role', ''), 'employee'),
-    nullif(payload ->> 'role_id', '')::bigint,
-    payload ->> 'role_name',
-    coalesce((payload ->> 'primary_admin')::boolean, false),
-    coalesce(payload -> 'permissions', '[]'::jsonb),
-    coalesce(payload -> 'extra_role_ids', '[]'::jsonb),
-    payload ->> 'phone',
-    payload ->> 'address',
-    payload ->> 'email',
-    coalesce((payload ->> 'email_notifications')::boolean, false),
-    nullif(payload ->> 'pin_length', '')::integer,
-    coalesce((payload ->> 'debe_cambiar_password')::boolean, false),
-    assigned,
+    v_local_id,
+    coalesce(nullif(v_payload ->> 'name', ''), v_payload ->> 'username', 'Usuario'),
+    coalesce(nullif(v_payload ->> 'username', ''), 'usuario'),
+    coalesce(nullif(v_payload ->> 'role', ''), 'employee'),
+    nullif(v_payload ->> 'role_id', '')::bigint,
+    v_payload ->> 'role_name',
+    coalesce((v_payload ->> 'primary_admin')::boolean, false),
+    coalesce(v_payload -> 'permissions', '[]'::jsonb),
+    coalesce(v_payload -> 'extra_role_ids', '[]'::jsonb),
+    v_payload ->> 'phone',
+    v_payload ->> 'address',
+    v_payload ->> 'email',
+    coalesce((v_payload ->> 'email_notifications')::boolean, false),
+    nullif(v_payload ->> 'pin_length', '')::integer,
+    coalesce((v_payload ->> 'debe_cambiar_password')::boolean, false),
+    v_negocio_id,
     false,
-    incoming_extra,
-    coalesce((payload ->> 'active')::boolean, true),
-    coalesce(nullif(payload ->> 'created_at', '')::timestamptz, now()),
+    v_extra,
+    coalesce((v_payload ->> 'active')::boolean, true),
+    coalesce(nullif(v_payload ->> 'created_at', '')::timestamptz, now()),
     now()
   )
-  returning to_jsonb(public.users.*) into saved;
-  return saved;
+  returning to_jsonb(u.*) into v_saved;
+  return v_saved;
 end;
 $$;
 
@@ -2235,6 +2235,52 @@ revoke all on function public.push_user_profile(jsonb) from public;
 grant execute on function public.push_user_profile(jsonb) to authenticated;
 revoke all on function public.push_user_profiles(jsonb) from public;
 grant execute on function public.push_user_profiles(jsonb) to authenticated;
+
+create or replace function public.employee_must_change_password(p_identifier text, p_pin text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+set statement_timeout = '30s'
+as $$
+declare
+  v_user public.users%rowtype;
+begin
+  if trim(coalesce(p_identifier, '')) = '' or trim(coalesce(p_pin, '')) = '' then
+    raise exception 'Escribe el usuario o correo y el PIN.';
+  end if;
+  for v_user in
+    select *
+    from public.users as u
+    where u.active is not false
+      and (
+        lower(trim(u.username)) = lower(trim(p_identifier))
+        or lower(replace(u.username, ' ', '')) = lower(replace(trim(p_identifier), ' ', ''))
+        or (u.email is not null and lower(trim(u.email)) = lower(trim(p_identifier)))
+      )
+    order by u.updated_at desc nulls last, u.primary_admin desc
+  loop
+    if public.ferrepos_login_secret_ok(
+      trim(p_pin),
+      v_user.pin_hash,
+      v_user.pin_salt,
+      v_user.extra_data ->> 'pin_hash',
+      v_user.extra_data ->> 'pin_salt'
+    ) then
+      return jsonb_build_object(
+        'id', v_user.id,
+        'username', v_user.username,
+        'email', v_user.email,
+        'debe_cambiar_password', coalesce(v_user.debe_cambiar_password, false)
+      );
+    end if;
+  end loop;
+  raise exception 'Usuario o PIN incorrecto.';
+end;
+$$;
+
+revoke all on function public.employee_must_change_password(text, text) from public;
+grant execute on function public.employee_must_change_password(text, text) to anon, authenticated;
 
 do $$
 declare

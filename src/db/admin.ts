@@ -1,6 +1,6 @@
 import { db, enqueueSync, getSettings } from './database'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
-import { claimSyncMembership, cleanPassword, connectEmployeeCloud, createNegocio, ensureNegocio, fetchLoginProfile, getCloudIdentity, registerNegocioMember, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
+import { claimSyncMembership, cleanPassword, connectEmployeeCloud, createNegocio, ensureNegocio, fetchLoginProfile, fetchMustChangePassword, getCloudIdentity, registerNegocioMember, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
 import { pullCloudData, upsertCloudUser } from './cloudPull'
 import { getNegocioId, newNegocioId, assertSameNegocio, resolveRemoteNegocio, stampLocalNegocio, ensureLocalNegocio, setNegocioId } from '../lib/negocio'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
@@ -89,14 +89,14 @@ export async function loginWithPin(username: string, pin: string): Promise<AppUs
     const pinHash = await hashPin(cleanPin, pinSalt)
     const pinLength = cleanPin.length === 6 ? 6 : 4
     await db.users.update(user.id, { pinSalt, pinHash, pinLength })
-    return { ...user, pinSalt, pinHash, pinLength }
+    return refreshMustChangePassword({ ...user, pinSalt, pinHash, pinLength }, cleanPin)
   }
   if (user.id && user.pinLength !== cleanPin.length) {
     const pinLength = cleanPin.length === 6 ? 6 : 4
     await db.users.update(user.id, { pinLength })
-    return { ...user, pinLength }
+    return refreshMustChangePassword({ ...user, pinLength }, cleanPin)
   }
-  return user
+  return refreshMustChangePassword(user, cleanPin)
 }
 
 async function finishLogin(user: AppUser, pin: string): Promise<AppUser> {
@@ -113,6 +113,21 @@ async function finishLogin(user: AppUser, pin: string): Promise<AppUser> {
     return { ...user, pinLength }
   }
   return user
+}
+
+async function refreshMustChangePassword(user: AppUser, pin: string): Promise<AppUser> {
+  if (!user.id || !isSupabaseConfigured()) return user
+  if (!navigator.onLine && !window.ferreposDesktop) return user
+  try {
+    const remote = await fetchMustChangePassword(user.email || user.username, pin)
+    if (typeof remote !== 'boolean') return user
+    if (remote !== Boolean(user.debeCambiarPassword)) {
+      await db.users.update(user.id, { debeCambiarPassword: remote })
+    }
+    return { ...user, debeCambiarPassword: remote }
+  } catch {
+    return user
+  }
 }
 
 function rejectLogin(message = 'PIN incorrecto.'): never {
@@ -137,7 +152,7 @@ export async function loginWithUserId(userId: number, pin: string): Promise<AppU
   if (!user?.active || user.needsLocalPin || !user.pinHash || user.deviceReady === false || !(await verifyPin(cleanPin, user.pinSalt, user.pinHash))) {
     rejectLogin(user?.deviceReady === false ? 'Entra con tu usuario o correo, contraseña y PIN para activar este dispositivo.' : 'PIN incorrecto.')
   }
-  return finishLogin(user, cleanPin)
+  return refreshMustChangePassword(await finishLogin(user, cleanPin), cleanPin)
 }
 
 export async function loginWithQuickPin(pin: string): Promise<AppUser> {
@@ -148,7 +163,7 @@ export async function loginWithQuickPin(pin: string): Promise<AppUser> {
   for (const user of users) {
     if (await verifyPin(cleanPin, user.pinSalt, user.pinHash)) matches.push(user)
   }
-  if (matches.length === 1) return finishLogin(matches[0], cleanPin)
+  if (matches.length === 1) return refreshMustChangePassword(await finishLogin(matches[0], cleanPin), cleanPin)
   if (matches.length > 1) throw new Error('Varios perfiles usan ese PIN. Toca tu tarjeta para entrar.')
   rejectLogin()
 }

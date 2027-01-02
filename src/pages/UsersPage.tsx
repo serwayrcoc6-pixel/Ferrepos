@@ -201,11 +201,13 @@ export function UsersPage() {
           const saved = await db.users.get(editing.id!)
           if (saved) startEdit(saved)
           setResetPassword(password)
+          setForm((current) => ({ ...current, password, mustChangePassword: true }))
         },
       })
       const saved = await db.users.get(editing.id)
       if (saved) startEdit(saved)
       setResetPassword(result.password)
+      setForm((current) => ({ ...current, password: result.password, mustChangePassword: true }))
       await copyPassword(result.password)
       setNotice(result.emailed
         ? `Contraseña temporal generada, subida a la nube y enviada a ${editing.email}. ¡Copiada!`
@@ -305,15 +307,28 @@ export function UsersPage() {
                 <p className="text-sm font-medium">{editing ? 'Contraseña' : 'Contraseña inicial'}</p>
                 <input disabled={locked} value={form.password} onChange={(event) => setForm((current) => ({ ...current, password: event.target.value }))} className="field" placeholder={editing ? 'Nueva contraseña (opcional)' : 'Escribe o genera una contraseña'} autoComplete="new-password" />
                 <div className="flex flex-wrap gap-2">
-                  <button type="button" disabled={locked} onClick={() => setForm((current) => ({ ...current, password: generateTempPassword(), mustChangePassword: true }))} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">Generar</button>
-                  <button type="button" disabled={locked || !form.password} onClick={() => void copyPassword(form.password)} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
+                  <button
+                    type="button"
+                    disabled={locked || resettingPassword}
+                    onClick={() => {
+                      if (editing?.id) void handleResetPassword()
+                      else setForm((current) => ({ ...current, password: generateTempPassword(), mustChangePassword: true }))
+                    }}
+                    className="rounded-2xl bg-white/10 px-3 py-2 text-sm disabled:opacity-40"
+                  >
+                    {resettingPassword ? 'Guardando y subiendo...' : 'Generar nueva temporal'}
+                  </button>
+                  <button type="button" disabled={locked || !(form.password || resetPassword || editing?.tempPassword)} onClick={() => void copyPassword(form.password || resetPassword || editing?.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
                   <a
-                    href={form.email && form.password ? `mailto:${encodeURIComponent(form.email)}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña temporal: ${form.password}\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`)}` : undefined}
-                    className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${form.email && form.password ? '' : 'pointer-events-none opacity-40'}`}
+                    href={(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? `mailto:${encodeURIComponent(form.email || editing?.email || '')}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña: ${form.password || resetPassword || editing?.tempPassword || ''}\nEntra con tu correo o usuario, esta contraseña y tu PIN.${form.mustChangePassword ? ' Al ingresar deberás crear tu contraseña personal.' : ''}`)}` : undefined}
+                    className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? '' : 'pointer-events-none opacity-40'}`}
                   >
                     Enviar por correo
                   </a>
                 </div>
+                {editing?.debeCambiarPassword && (resetPassword || editing.tempPassword) && !form.password ? (
+                  <p className="text-sm text-cyan-200">Contraseña temporal activa: {resetPassword || editing.tempPassword}</p>
+                ) : null}
                 <label className="flex items-center gap-2 text-sm text-slate-300">
                   <input disabled={locked} type="checkbox" checked={form.mustChangePassword} onChange={(event) => setForm((current) => ({ ...current, mustChangePassword: event.target.checked }))} />
                   Pedir cambiar contraseña al entrar por primera vez
@@ -323,16 +338,6 @@ export function UsersPage() {
             {editing ? (
               <div className="grid gap-2 rounded-2xl bg-white/5 p-3">
                 <p className="text-sm font-medium">PIN del empleado</p>
-                {editing.debeCambiarPassword && (resetPassword || editing.tempPassword) ? (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm text-cyan-200">Contraseña temporal activa: {resetPassword || editing.tempPassword}</p>
-                    <button type="button" onClick={() => void copyPassword(resetPassword || editing.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
-                  </div>
-                ) : editing.debeCambiarPassword ? (
-                  <p className="text-xs text-slate-400">Hay una contraseña temporal activa. Restablécela para verla y copiarla otra vez.</p>
-                ) : (
-                  <p className="text-xs text-slate-400">Este empleado ya creó su contraseña personal.</p>
-                )}
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="text-sm text-cyan-200">PIN: {shownPin || editing.accessPin ? (showPin ? (shownPin || editing.accessPin) : '••••') : 'No disponible'}</p>
                   {shownPin || editing.accessPin ? (
@@ -439,25 +444,6 @@ export function UsersPage() {
                 </>
               ) : null}
             </div>
-            {editing && !editing.primaryAdmin && editing.id !== primaryId && session.admin ? (
-              <div className="rounded-2xl bg-white/5 p-3">
-                <p className="text-sm font-medium">Restablecer contraseña</p>
-                <p className="mt-1 text-xs text-slate-400">Si el empleado olvidó su contraseña, genera una temporal. Deberá cambiarla al entrar.</p>
-                <button type="button" disabled={resettingPassword} onClick={() => void handleResetPassword()} className="mt-2 rounded-2xl bg-white/10 px-3 py-2 text-sm disabled:opacity-40">{resettingPassword ? 'Guardando y subiendo...' : 'Restablecer contraseña (Generar nueva temporal)'}</button>
-                {resetPassword || editing.tempPassword ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <p className="text-sm text-cyan-200">Contraseña temporal: {resetPassword || editing.tempPassword}</p>
-                    <button type="button" onClick={() => void copyPassword(resetPassword || editing.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
-                    <a
-                      href={editing.email ? `mailto:${encodeURIComponent(editing.email)}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${editing.username}\nContraseña temporal: ${resetPassword || editing.tempPassword || ''}\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`)}` : undefined}
-                      className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${editing.email ? '' : 'pointer-events-none opacity-40'}`}
-                    >
-                      Enviar por correo
-                    </a>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
             {editing && !editing.primaryAdmin && editing.id !== primaryId && session.admin ? (
               <div className="rounded-2xl bg-white/5 p-3">
                 <p className="text-sm font-medium">Restablecer PIN</p>
