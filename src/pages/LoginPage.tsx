@@ -20,7 +20,7 @@ function canQuickLogin(user: AppUser): boolean {
 }
 
 export function LoginPage() {
-  const { user: sessionUser, createAdmin, loginPasswordPin, completePasswordChange, enterUser } = useSession()
+  const { createAdmin, loginPasswordPin, enterUser } = useSession()
   const settings = useLiveQuery(() => getSettings())
   const users = useLiveQuery(async () => {
     const list = await db.users.filter(canQuickLogin).toArray()
@@ -36,9 +36,7 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false)
   const [form, setForm] = useState({ name: '', username: '', phone: '', email: '', password: '', confirmPassword: '', pin: '', confirm: '' })
   const [login, setLogin] = useState({ login: '', password: '', pin: '' })
-  const [pending, setPending] = useState<AppUser | null>(null)
   const [picked, setPicked] = useState<AppUser | null>(null)
-  const [nextPassword, setNextPassword] = useState({ password: '', confirm: '' })
   const [recoverChallenge, setRecoverChallenge] = useState<MailChallenge | null>(null)
   const [recoverForm, setRecoverForm] = useState({ code: '', password: '', confirm: '' })
   const onboarding = (ready && users.length === 0 && !hasAnyUser) || privateMode
@@ -50,13 +48,6 @@ export function LoginPage() {
   useEffect(() => {
     void db.users.count().then((count) => setHasAnyUser(count > 0))
   }, [users])
-
-  useEffect(() => {
-    if (sessionUser?.debeCambiarPassword) {
-      setPending(sessionUser)
-      setNextPassword({ password: '', confirm: '' })
-    }
-  }, [sessionUser])
 
   const title = useMemo(() => {
     if (view === 'create') return 'Crear cuenta de administrador'
@@ -83,11 +74,6 @@ export function LoginPage() {
   async function submitQuickPin() {
     await run(async () => {
       const user = picked?.id ? await loginWithUserId(picked.id, pin) : await loginWithQuickPin(pin)
-      if (user.debeCambiarPassword) {
-        setPending(user)
-        setNextPassword({ password: '', confirm: '' })
-        return
-      }
       await enterUser(user)
     })
   }
@@ -118,34 +104,14 @@ export function LoginPage() {
         }
         const user = await loginWithPin(login.login.trim(), login.pin)
         setLogin((current) => ({ ...current, password: '', pin: '' }))
-        if (user.debeCambiarPassword) {
-          setPending(user)
-          setNextPassword({ password: '', confirm: '' })
-          return
-        }
         await enterUser(user)
         return
       }
       const user = await loginPasswordPin({ ...login, login: login.login.trim(), password: login.password.trim() })
       setLogin((current) => ({ ...current, password: '', pin: '' }))
-      if (user.debeCambiarPassword) {
-        setPending(user)
-        setNextPassword({ password: '', confirm: '' })
-        return
-      }
       if (user.id) await db.users.update(user.id, { deviceReady: true })
       await enterUser({ ...user, deviceReady: true })
     })
-  }
-
-  async function handlePasswordChange(event: FormEvent) {
-    event.preventDefault()
-    if (!pending?.id) return
-    if (nextPassword.password !== nextPassword.confirm) {
-      setError('La confirmación no coincide con la nueva contraseña.')
-      return
-    }
-    await run(() => completePasswordChange(pending.id!, nextPassword.password, nextPassword.confirm))
   }
 
   async function handleRecoverLink(event: FormEvent) {
@@ -280,8 +246,8 @@ export function LoginPage() {
 
           {view === 'recover' ? (
             <form onSubmit={(event) => recoverChallenge ? void handleRecoverSave(event) : void handleRecoverLink(event)} className="mt-5 grid gap-3">
-              <p className="text-sm text-slate-400">Escribe el usuario o correo. Puedes recibir un código de 6 dígitos en la app o un enlace de recuperación.</p>
-              <input value={login.login} onChange={(event) => setLogin((current) => ({ ...current, login: event.target.value }))} className="field" placeholder="Usuario o correo" autoComplete="username" />
+              <p className="text-sm text-slate-400">Escribe tu correo. Te enviaremos un código de 6 dígitos para crear una contraseña nueva en la nube, sin pedírsela al administrador.</p>
+              <input value={login.login} onChange={(event) => setLogin((current) => ({ ...current, login: event.target.value }))} className="field" placeholder="Correo electrónico o usuario" autoComplete="username" />
               {recoverChallenge ? (
                 <>
                   <input value={recoverForm.code} onChange={(event) => setRecoverForm((current) => ({ ...current, code: event.target.value.replace(/\D/g, '').slice(0, 6) }))} className="field" placeholder="Código de 6 dígitos" inputMode="numeric" />
@@ -331,23 +297,6 @@ export function LoginPage() {
           {view === 'welcome' && error ? <p role="alert" className="mt-3 text-sm text-orange-300">{error}</p> : null}
         </div>
       </div>
-
-      {pending ? (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4">
-          <form onSubmit={(event) => void handlePasswordChange(event)} className="panel-solid w-full max-w-md rounded-3xl p-5">
-            <h2 className="text-xl font-semibold">Actualiza tu contraseña temporal</h2>
-            <p className="mt-2 text-sm text-slate-400">Crea tu nueva contraseña personal y confírmala antes de entrar a operar.</p>
-            <div className="mt-4 grid gap-3">
-              <input value={nextPassword.password} onChange={(event) => setNextPassword((current) => ({ ...current, password: event.target.value }))} className="field" placeholder="Nueva contraseña personal" type="password" autoComplete="new-password" />
-              <input value={nextPassword.confirm} onChange={(event) => setNextPassword((current) => ({ ...current, confirm: event.target.value }))} className="field" placeholder="Confirmar nueva contraseña" type="password" autoComplete="new-password" />
-              {error ? <p role="alert" className="text-sm text-orange-300">{error}</p> : null}
-              <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 disabled:opacity-60">
-                {busy ? 'Guardando…' : 'Guardar y entrar'}
-              </button>
-            </div>
-          </form>
-        </div>
-      ) : null}
     </div>
   )
 }

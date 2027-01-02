@@ -112,12 +112,12 @@ export async function setUserLoginSecrets(input: {
     p_password: input.password?.trim() || null,
     p_pin: input.pin?.trim() || null,
     p_pin_length: input.pinLength ?? null,
-    p_debe_cambiar_password: input.debeCambiarPassword,
+    p_debe_cambiar_password: false,
     p_extra_data: {},
   })
   if (error) {
     if (error.code === 'PGRST202' || /could not find the function/i.test(error.message)) {
-      throw new Error('Falta actualizar el esquema de Supabase para guardar la contraseña del empleado. Ejecuta el SQL de la versión 0050.')
+      throw new Error('Falta actualizar el esquema de Supabase para guardar la contraseña del empleado. Ejecuta el SQL de la versión 0053.')
     }
     throw new Error(error.message || 'No se pudo guardar la contraseña y el PIN en la nube.')
   }
@@ -138,12 +138,51 @@ export async function changeOwnEmployeePassword(input: {
   const { data, error } = await supabase.rpc('employee_change_own_password', {
     p_identifier: input.identifier.trim(),
     p_password: input.password,
-    p_pin: input.pin,
+    p_pin: input.pin.trim(),
     p_new_password: input.newPassword.trim(),
   })
   if (error) {
     if (error.code === 'PGRST202' || /could not find the function/i.test(error.message)) {
-      throw new Error('Falta actualizar el esquema de Supabase para guardar la contraseña. Ejecuta el SQL de la versión 0050.')
+      throw new Error('Falta actualizar el esquema de Supabase para guardar la contraseña. Ejecuta el SQL de la versión 0053.')
+    }
+    throw new Error(error.message || 'No se pudo guardar la nueva contraseña en la nube.')
+  }
+  const profile = typeof data === 'string' ? JSON.parse(data) as unknown : data
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+    throw new Error('La nube no confirmó la nueva contraseña.')
+  }
+  return profile as Record<string, unknown>
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export async function registerPasswordResetChallenge(email: string, code: string): Promise<void> {
+  const supabase = requireSupabase()
+  const { error } = await supabase.rpc('register_password_reset_challenge', {
+    p_email: email.trim().toLowerCase(),
+    p_code_hash: await sha256Hex(code.trim()),
+  })
+  if (error) {
+    if (error.code === 'PGRST202' || /could not find the function/i.test(error.message)) {
+      throw new Error('Falta actualizar el esquema de Supabase para recuperar la contraseña. Ejecuta el SQL de la versión 0053.')
+    }
+    throw new Error(error.message || 'No se pudo preparar la recuperación de contraseña.')
+  }
+}
+
+export async function resetPasswordWithCode(email: string, code: string, newPassword: string): Promise<Record<string, unknown>> {
+  const supabase = requireSupabase()
+  const { data, error } = await supabase.rpc('reset_password_with_code', {
+    p_email: email.trim().toLowerCase(),
+    p_code: code.trim(),
+    p_new_password: newPassword.trim(),
+  })
+  if (error) {
+    if (error.code === 'PGRST202' || /could not find the function/i.test(error.message)) {
+      throw new Error('Falta actualizar el esquema de Supabase para recuperar la contraseña. Ejecuta el SQL de la versión 0053.')
     }
     throw new Error(error.message || 'No se pudo guardar la nueva contraseña en la nube.')
   }

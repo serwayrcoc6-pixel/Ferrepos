@@ -131,7 +131,7 @@ function userPayload(user: AppUser, extras: Record<string, unknown> = {}) {
     email: user.email ?? null,
     email_notifications: Boolean(user.emailNotifications),
     pin_length: user.pinLength ?? null,
-    debe_cambiar_password: Boolean(user.debeCambiarPassword),
+    debe_cambiar_password: false,
     extra_data: {
       pin_length: user.pinLength ?? null,
     },
@@ -1093,7 +1093,11 @@ function cloudNetworkError(error: unknown): Error {
 async function writeUserProfile(user: AppUser, extras: Record<string, unknown> = {}): Promise<void> {
   const supabase = getSupabase()
   if (!supabase) throw new Error('Supabase no está configurado.')
-  const payload = userPayload(user, extras)
+  const payload = { ...userPayload(user, extras) } as Record<string, unknown>
+  delete payload.password_hash
+  delete payload.password_salt
+  delete payload.pin_hash
+  delete payload.pin_salt
   const session = await supabase.auth.getSession()
   if (session.data.session) {
     const rpc = await supabase.rpc('push_user_profile', { p_row: payload })
@@ -1122,7 +1126,7 @@ async function pushUserSecretsNow(user: AppUser, secrets?: { password?: string |
     password: password || null,
     pin: pin || null,
     pinLength: user.pinLength ?? (pin.length === 6 ? 6 : pin ? 4 : null),
-    debeCambiarPassword: Boolean(user.debeCambiarPassword),
+    debeCambiarPassword: false,
   }).catch((error: unknown) => {
     throw cloudNetworkError(error)
   })
@@ -1134,13 +1138,11 @@ async function pushUserSecretsNow(user: AppUser, secrets?: { password?: string |
   if (pin && (!isBcryptHash(remotePinHash) || !(await verifyPin(pin, 'bcrypt', remotePinHash)))) {
     throw new Error('La nube no confirmó el PIN nuevo del empleado.')
   }
-  if (typeof remote.debe_cambiar_password === 'boolean' && remote.debe_cambiar_password !== Boolean(user.debeCambiarPassword)) {
-    throw new Error('La nube no confirmó si el empleado debe cambiar la contraseña al entrar.')
-  }
   await db.users.update(user.id, {
     ...(remotePasswordHash ? { passwordHash: remotePasswordHash, passwordSalt: 'bcrypt' } : {}),
     ...(remotePinHash ? { pinHash: remotePinHash, pinSalt: 'bcrypt' } : {}),
-    debeCambiarPassword: Boolean(user.debeCambiarPassword),
+    debeCambiarPassword: false,
+    tempPassword: user.tempPassword,
     pendienteSecretos: false,
   })
 }

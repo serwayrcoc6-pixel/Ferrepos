@@ -82,7 +82,7 @@ function Gate() {
       </div>
     )
   }
-  if (!session.user || session.user.debeCambiarPassword) return <LoginPage />
+  if (!session.user) return <LoginPage />
 
   return (
     <>

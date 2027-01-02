@@ -1,6 +1,6 @@
 import { db, enqueueSync, getSettings } from './database'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
-import { claimSyncMembership, cleanPassword, connectEmployeeCloud, createNegocio, ensureNegocio, fetchLoginProfile, fetchMustChangePassword, getCloudIdentity, registerNegocioMember, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
+import { claimSyncMembership, cleanPassword, connectEmployeeCloud, createNegocio, ensureNegocio, fetchLoginProfile, getCloudIdentity, registerNegocioMember, signInCloud, signUpCloud, signUpInvitedUser, updateCloudPassword } from '../lib/cloudAuth'
 import { pullCloudData, upsertCloudUser } from './cloudPull'
 import { getNegocioId, newNegocioId, assertSameNegocio, resolveRemoteNegocio, stampLocalNegocio, ensureLocalNegocio, setNegocioId } from '../lib/negocio'
 import { assertAdmin, assertAnyPermission, assertPermission, assertSignedIn } from '../lib/access'
@@ -19,7 +19,7 @@ import { toStoredImage, type StoredImage } from '../lib/storedImage'
 async function localPasswordMatches(user: AppUser | undefined, password: string): Promise<boolean> {
   if (!user) return false
   if (user.passwordHash && user.passwordSalt && await verifyPin(password, user.passwordSalt, user.passwordHash)) return true
-  return Boolean(user.debeCambiarPassword && user.tempPassword && user.tempPassword === password)
+  return Boolean(user.tempPassword && user.tempPassword === password)
 }
 
 async function repairLocalTempPassword(user: AppUser): Promise<AppUser> {
@@ -89,14 +89,14 @@ export async function loginWithPin(username: string, pin: string): Promise<AppUs
     const pinHash = await hashPin(cleanPin, pinSalt)
     const pinLength = cleanPin.length === 6 ? 6 : 4
     await db.users.update(user.id, { pinSalt, pinHash, pinLength })
-    return refreshMustChangePassword({ ...user, pinSalt, pinHash, pinLength }, cleanPin)
+    return { ...user, pinSalt, pinHash, pinLength }
   }
   if (user.id && user.pinLength !== cleanPin.length) {
     const pinLength = cleanPin.length === 6 ? 6 : 4
     await db.users.update(user.id, { pinLength })
-    return refreshMustChangePassword({ ...user, pinLength }, cleanPin)
+    return { ...user, pinLength }
   }
-  return refreshMustChangePassword(user, cleanPin)
+  return user
 }
 
 async function finishLogin(user: AppUser, pin: string): Promise<AppUser> {
@@ -113,21 +113,6 @@ async function finishLogin(user: AppUser, pin: string): Promise<AppUser> {
     return { ...user, pinLength }
   }
   return user
-}
-
-async function refreshMustChangePassword(user: AppUser, pin: string): Promise<AppUser> {
-  if (!user.id || !isSupabaseConfigured()) return user
-  if (!navigator.onLine && !window.ferreposDesktop) return user
-  try {
-    const remote = await fetchMustChangePassword(user.email || user.username, pin)
-    if (typeof remote !== 'boolean') return user
-    if (remote !== Boolean(user.debeCambiarPassword)) {
-      await db.users.update(user.id, { debeCambiarPassword: remote })
-    }
-    return { ...user, debeCambiarPassword: remote }
-  } catch {
-    return user
-  }
 }
 
 function rejectLogin(message = 'PIN incorrecto.'): never {
@@ -152,7 +137,7 @@ export async function loginWithUserId(userId: number, pin: string): Promise<AppU
   if (!user?.active || user.needsLocalPin || !user.pinHash || user.deviceReady === false || !(await verifyPin(cleanPin, user.pinSalt, user.pinHash))) {
     rejectLogin(user?.deviceReady === false ? 'Entra con tu usuario o correo, contraseña y PIN para activar este dispositivo.' : 'PIN incorrecto.')
   }
-  return refreshMustChangePassword(await finishLogin(user, cleanPin), cleanPin)
+  return finishLogin(user, cleanPin)
 }
 
 export async function loginWithQuickPin(pin: string): Promise<AppUser> {
@@ -163,7 +148,7 @@ export async function loginWithQuickPin(pin: string): Promise<AppUser> {
   for (const user of users) {
     if (await verifyPin(cleanPin, user.pinSalt, user.pinHash)) matches.push(user)
   }
-  if (matches.length === 1) return refreshMustChangePassword(await finishLogin(matches[0], cleanPin), cleanPin)
+  if (matches.length === 1) return finishLogin(matches[0], cleanPin)
   if (matches.length > 1) throw new Error('Varios perfiles usan ese PIN. Toca tu tarjeta para entrar.')
   rejectLogin()
 }
@@ -452,9 +437,8 @@ export async function saveUser(input: ContactInfo & {
       const password = cleanPassword(input.password)
       next.passwordSalt = newSalt()
       next.passwordHash = await hashPin(password, next.passwordSalt)
-      next.tempPassword = input.mustChangePassword === false ? undefined : password
-      next.debeCambiarPassword = input.mustChangePassword !== false
-      next.deviceReady = input.mustChangePassword === false ? next.deviceReady : false
+      next.tempPassword = password
+      next.debeCambiarPassword = false
       next.pendienteSecretos = true
     }
     if (current.role === 'admin' && (input.role !== 'admin' || !input.active)) {
@@ -503,8 +487,8 @@ export async function saveUser(input: ContactInfo & {
     accessPin: pin,
     passwordSalt,
     passwordHash: await hashPin(password, passwordSalt),
-    tempPassword: input.mustChangePassword === false ? undefined : password,
-    debeCambiarPassword: input.mustChangePassword !== false,
+    tempPassword: password,
+    debeCambiarPassword: false,
     deviceReady: false,
     pendienteSecretos: true,
     negocioId,
@@ -590,7 +574,7 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
         if (passwordSalt) patch.passwordSalt = passwordSalt
         if (pinHash) patch.pinHash = pinHash
         if (pinSalt) patch.pinSalt = pinSalt
-        if (typeof profile.debe_cambiar_password === 'boolean') patch.debeCambiarPassword = profile.debe_cambiar_password
+        patch.debeCambiarPassword = false
         if (Object.keys(patch).length) {
           await db.users.update(local.id, patch)
           local = { ...local, ...patch }
@@ -618,7 +602,7 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
     throw new Error(cloudOk ? 'La cuenta entró a la nube, pero no se pudo descargar el perfil de este negocio. Actualiza el esquema de Supabase e inténtalo de nuevo.' : 'Usuario, contraseña o PIN incorrecto.')
   }
   if (!employeeVerified && !(await localPasswordMatches(local, password))) {
-    rejectLogin(cloudOk ? 'La contraseña no coincide. Si es temporal, cópiala de nuevo desde Usuarios y permisos.' : 'Usuario, contraseña o PIN incorrecto.')
+    rejectLogin(cloudOk ? 'La contraseña no coincide. Pide al administrador que la restablezca en Usuarios y permisos.' : 'Usuario, contraseña o PIN incorrecto.')
   }
   if (!employeeVerified && (!local.pinHash || !(await verifyPin(pin.trim(), local.pinSalt, local.pinHash)))) {
     rejectLogin('El PIN no coincide. Pide al administrador que lo restablezca en Usuarios y permisos.')
@@ -637,58 +621,76 @@ export async function loginWithPasswordAndPin(input: { login: string; password: 
   return finishLogin(local, pin)
 }
 
-export async function completePasswordChange(userId: number, password: string, confirm: string): Promise<AppUser> {
-  const user = await db.users.get(userId)
-  if (!user?.id) throw new Error('Tu usuario ya no existe.')
-  const savedId = user.id
-  const clean = cleanPassword(password, confirm)
+async function confirmCloudPasswordHash(password: string, remote: Record<string, unknown>): Promise<string> {
+  const remoteHash = typeof remote.password_hash === 'string' ? remote.password_hash : ''
+  const { isBcryptHash } = await import('../lib/auth')
+  if (!isBcryptHash(remoteHash) || !(await verifyPin(password, 'bcrypt', remoteHash))) {
+    throw new Error('La nube no confirmó la contraseña nueva.')
+  }
+  return remoteHash
+}
+
+export async function changeOwnPassword(input: { currentPassword: string; password: string; confirm: string }): Promise<void> {
+  const actor = assertSignedIn()
+  const current = actor.id ? await db.users.get(actor.id) : undefined
+  if (!current?.id) throw new Error('Tu usuario ya no existe.')
+  const currentPassword = input.currentPassword.trim()
+  if (!currentPassword) throw new Error('Escribe tu contraseña actual.')
+  const clean = cleanPassword(input.password, input.confirm)
+  if (clean === currentPassword) throw new Error('La nueva contraseña debe ser distinta a la actual.')
+  const localOk = await localPasswordMatches(current, currentPassword)
+  if (!localOk && !(isSupabaseConfigured() && (navigator.onLine || Boolean(window.ferreposDesktop)))) {
+    throw new Error('La contraseña actual no coincide.')
+  }
+  if (isSupabaseConfigured()) {
+    if (!navigator.onLine && !window.ferreposDesktop) {
+      throw new Error('Conéctate a internet para guardar la nueva contraseña en la nube.')
+    }
+    const { changeOwnEmployeePassword } = await import('../lib/cloudAuth')
+    const { readEmployeeTicket, updateEmployeeTicketPassword } = await import('../lib/employeeCloud')
+    const ticket = readEmployeeTicket()
+    const remote = await changeOwnEmployeePassword({
+      identifier: current.email || current.username,
+      password: currentPassword,
+      pin: ticket?.pin || current.accessPin || '',
+      newPassword: clean,
+    })
+    const remoteHash = await confirmCloudPasswordHash(clean, remote)
+    await db.users.update(current.id, {
+      passwordHash: remoteHash,
+      passwordSalt: 'bcrypt',
+      tempPassword: undefined,
+      debeCambiarPassword: false,
+      syncStatus: 'synced',
+      pendienteSincronizar: false,
+    })
+    if (ticket) updateEmployeeTicketPassword(clean)
+    void updateCloudPassword(clean).catch(() => undefined)
+    return
+  }
+  if (!localOk) throw new Error('La contraseña actual no coincide.')
   const passwordSalt = newSalt()
-  const current = await db.users.get(savedId)
-  if (!current) throw new Error('Tu usuario ya no existe.')
-  await db.users.put({
-    ...current,
+  await db.users.update(current.id, {
     passwordSalt,
     passwordHash: await hashPin(clean, passwordSalt),
     tempPassword: undefined,
     debeCambiarPassword: false,
-    deviceReady: true,
     syncStatus: 'pending',
     pendienteSincronizar: true,
   })
-  if (isSupabaseConfigured() && (navigator.onLine || Boolean(window.ferreposDesktop))) {
-    const cloudSave = (async () => {
-      const { readEmployeeTicket, updateEmployeeTicketPassword } = await import('../lib/employeeCloud')
-      const ticket = readEmployeeTicket()
-      if (ticket) {
-        const { changeOwnEmployeePassword } = await import('../lib/cloudAuth')
-        const remote = await changeOwnEmployeePassword({
-          identifier: ticket.identifier,
-          password: ticket.password,
-          pin: ticket.pin,
-          newPassword: clean,
-        })
-        const remoteHash = typeof remote.password_hash === 'string' ? remote.password_hash : ''
-        await db.users.update(savedId, {
-          ...(remoteHash ? { passwordHash: remoteHash, passwordSalt: 'bcrypt' } : {}),
-          syncStatus: 'synced',
-          pendienteSincronizar: false,
-        })
-        updateEmployeeTicketPassword(clean)
-      } else {
-        await pushUserCredentialsNow(savedId, { password: clean, pin: current.accessPin })
-      }
-      void updateCloudPassword(clean).catch(() => undefined)
-    })()
-    const retryCloud = () => {
-      void enqueueSync('users', savedId, 'upsert')
-    }
-    await Promise.race([
-      cloudSave.catch(retryCloud),
-      new Promise((resolve) => setTimeout(resolve, 900)),
-    ])
-    void cloudSave.catch(retryCloud)
-  }
-  const next = await db.users.get(savedId)
+}
+
+export async function completePasswordChange(userId: number, password: string, confirm: string): Promise<AppUser> {
+  const user = await db.users.get(userId)
+  if (!user?.id) throw new Error('Tu usuario ya no existe.')
+  const { readEmployeeTicket } = await import('../lib/employeeCloud')
+  const ticket = readEmployeeTicket()
+  await changeOwnPassword({
+    currentPassword: ticket?.password || user.tempPassword || '',
+    password,
+    confirm,
+  })
+  const next = await db.users.get(user.id)
   if (!next) throw new Error('No se pudo guardar la nueva contraseña.')
   return next
 }
@@ -761,8 +763,7 @@ export async function resetUserPassword(
     passwordSalt,
     passwordHash: await hashPin(password, passwordSalt),
     tempPassword: password,
-    debeCambiarPassword: true,
-    deviceReady: false,
+    debeCambiarPassword: false,
     pendienteSecretos: true,
     syncStatus: 'pending',
     pendienteSincronizar: true,
@@ -790,18 +791,31 @@ export async function resetUserPassword(
 export async function recoverPasswordWithCode(input: { login: string; code: string; password: string; confirm: string; challenge: { nonce: string; expires: number; to: string; signature: string } }): Promise<void> {
   const { verifyMailChallenge } = await import('./mail')
   await verifyMailChallenge(input.challenge, input.code.trim())
-  const local = (await findLocalUserByLogin(input.login)) ?? (await findLocalUserByEmail(input.challenge.to))
-  if (!local?.id) throw new Error('No encontramos esa cuenta en este dispositivo.')
   const clean = cleanPassword(input.password, input.confirm)
-  const passwordSalt = newSalt()
+  const email = input.challenge.to.trim().toLowerCase()
+  let remoteHash = ''
+  if (isSupabaseConfigured()) {
+    if (!navigator.onLine && !window.ferreposDesktop) {
+      throw new Error('Conéctate a internet para guardar la nueva contraseña en la nube.')
+    }
+    const { resetPasswordWithCode } = await import('../lib/cloudAuth')
+    const remote = await resetPasswordWithCode(email, input.code.trim(), clean)
+    remoteHash = await confirmCloudPasswordHash(clean, remote)
+  }
+  const local = (await findLocalUserByLogin(input.login)) ?? (await findLocalUserByEmail(email))
+  if (!local?.id) {
+    if (!remoteHash) throw new Error('No encontramos esa cuenta en este dispositivo.')
+    return
+  }
+  const passwordSalt = remoteHash ? 'bcrypt' : newSalt()
   await db.users.put({
     ...local,
     passwordSalt,
-    passwordHash: await hashPin(clean, passwordSalt),
+    passwordHash: remoteHash || await hashPin(clean, passwordSalt),
     tempPassword: undefined,
     debeCambiarPassword: false,
-    syncStatus: 'pending',
-    pendienteSincronizar: true,
+    syncStatus: remoteHash ? 'synced' : 'pending',
+    pendienteSincronizar: !remoteHash,
   })
 }
 

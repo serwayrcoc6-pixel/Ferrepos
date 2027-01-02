@@ -323,6 +323,11 @@ export async function requestPasswordChallenge(to: string): Promise<MailChalleng
     subject: `Código para recuperar tu contraseña · ${store}`,
     text: `Se solicitó restablecer la contraseña de FerrePOS en ${store}.\n\nCódigo de verificación: ${code}\n\nEl código vence en 10 minutos. Si no pediste este cambio, ignora este correo.`,
   })
+  const { isSupabaseConfigured } = await import('../lib/supabase')
+  if (isSupabaseConfigured()) {
+    const { registerPasswordResetChallenge } = await import('../lib/cloudAuth')
+    await registerPasswordResetChallenge(to, code)
+  }
   localChallenges.set(nonce, { hash: await digest(`${nonce}:${code}`), attempts: 0 })
   return { nonce, expires: Date.now() + 10 * 60_000, to, signature: '' }
 }
@@ -335,7 +340,7 @@ export async function sendTemporaryPassword(to: string, username: string, passwo
   await transmit(transport, {
     to,
     subject: `Nueva contraseña temporal · ${store}`,
-    text: `Tu acceso a ${store} fue restablecido.\n\nUsuario: ${username}\nContraseña temporal: ${password}\n\nEntra con tu correo o usuario, esta contraseña y tu PIN. Al ingresar deberás crear tu contraseña personal.`,
+    text: `Tu acceso a ${store} fue restablecido.\n\nUsuario: ${username}\nContraseña: ${password}\n\nEntra con tu correo o usuario, esta contraseña y tu PIN. Si quieres, después puedes cambiarla en Mi cuenta.`,
   })
 }
 

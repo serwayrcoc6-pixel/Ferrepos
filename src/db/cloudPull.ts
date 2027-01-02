@@ -179,7 +179,7 @@ export async function upsertCloudUser(row: Row): Promise<AppUser | undefined> {
     ),
   )
   const pendingLocal = keepLocalSecrets
-  const debeCambiarPassword = pendingLocal ? Boolean(existing?.debeCambiarPassword) : Boolean(row.debe_cambiar_password)
+  const debeCambiarPassword = false
   const record: AppUser = {
     name: text(row.name) || username,
     username,

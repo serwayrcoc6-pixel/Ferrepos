@@ -27,7 +27,7 @@ const EMPTY = {
   email: '',
   address: '',
   emailNotifications: false,
-  mustChangePassword: true,
+  mustChangePassword: false,
   extraRoleIds: [] as number[],
   role: 'employee' as UserRole,
   roleId: '',
@@ -100,7 +100,7 @@ export function UsersPage() {
       email: user.email ?? '',
       address: user.address ?? '',
       emailNotifications: Boolean(user.emailNotifications),
-      mustChangePassword: Boolean(user.debeCambiarPassword),
+      mustChangePassword: false,
       extraRoleIds: [...(user.extraRoleIds ?? [])],
       role: user.role,
       roleId: user.roleId ? String(user.roleId) : '',
@@ -108,7 +108,7 @@ export function UsersPage() {
       active: user.active,
     })
     setResetPin('')
-    setResetPassword(user.debeCambiarPassword ? (user.tempPassword ?? '') : '')
+    setResetPassword(user.tempPassword ?? '')
     setShownPin(user.accessPin ?? '')
     setShowPin(false)
     setCopied(false)
@@ -130,7 +130,7 @@ export function UsersPage() {
         username: form.username,
         pin: form.pin,
         password: form.password,
-        mustChangePassword: form.mustChangePassword,
+        mustChangePassword: false,
         phone: form.phone,
         email: form.email,
         address: form.address,
@@ -152,7 +152,7 @@ export function UsersPage() {
         const created = await db.users.where('username').equals(form.username.trim().toLowerCase()).first()
         if (created) startEdit(created)
         else startCreate()
-        setNotice(`Empleado creado. Contraseña${form.mustChangePassword ? ' temporal' : ''}: ${createdPassword}. PIN: ${createdPin}. Cópialos o envíalos a ${createdEmail}.`)
+        setNotice(`Empleado creado. Contraseña: ${createdPassword}. PIN: ${createdPin}. Cópialos o envíalos a ${createdEmail}.`)
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar el usuario.')
@@ -201,17 +201,17 @@ export function UsersPage() {
           const saved = await db.users.get(editing.id!)
           if (saved) startEdit(saved)
           setResetPassword(password)
-          setForm((current) => ({ ...current, password, mustChangePassword: true }))
+          setForm((current) => ({ ...current, password, mustChangePassword: false }))
         },
       })
       const saved = await db.users.get(editing.id)
       if (saved) startEdit(saved)
       setResetPassword(result.password)
-      setForm((current) => ({ ...current, password: result.password, mustChangePassword: true }))
+      setForm((current) => ({ ...current, password: result.password, mustChangePassword: false }))
       await copyPassword(result.password)
       setNotice(result.emailed
-        ? `Contraseña temporal generada, subida a la nube y enviada a ${editing.email}. ¡Copiada!`
-        : `Contraseña temporal generada y subida a la nube. Cópiala o envíala a ${editing.email || 'el empleado'}.`)
+        ? `Contraseña generada, subida a la nube y enviada a ${editing.email}. ¡Copiada!`
+        : `Contraseña generada y subida a la nube. Cópiala o envíala a ${editing.email || 'el empleado'}.`)
     } catch (err) {
       const saved = editing.id ? await db.users.get(editing.id) : undefined
       if (saved) startEdit(saved)
@@ -312,27 +312,23 @@ export function UsersPage() {
                     disabled={locked || resettingPassword}
                     onClick={() => {
                       if (editing?.id) void handleResetPassword()
-                      else setForm((current) => ({ ...current, password: generateTempPassword(), mustChangePassword: true }))
+                      else setForm((current) => ({ ...current, password: generateTempPassword(), mustChangePassword: false }))
                     }}
                     className="rounded-2xl bg-white/10 px-3 py-2 text-sm disabled:opacity-40"
                   >
-                    {resettingPassword ? 'Guardando y subiendo...' : 'Generar nueva temporal'}
+                    {resettingPassword ? 'Guardando y subiendo...' : 'Generar contraseña'}
                   </button>
                   <button type="button" disabled={locked || !(form.password || resetPassword || editing?.tempPassword)} onClick={() => void copyPassword(form.password || resetPassword || editing?.tempPassword || '')} className="rounded-2xl bg-white/10 px-3 py-2 text-sm">{copied ? '¡Copiada!' : 'Copiar'}</button>
                   <a
-                    href={(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? `mailto:${encodeURIComponent(form.email || editing?.email || '')}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña: ${form.password || resetPassword || editing?.tempPassword || ''}\nEntra con tu correo o usuario, esta contraseña y tu PIN.${form.mustChangePassword ? ' Al ingresar deberás crear tu contraseña personal.' : ''}`)}` : undefined}
+                    href={(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? `mailto:${encodeURIComponent(form.email || editing?.email || '')}?subject=${encodeURIComponent('Acceso a FerrePOS')}&body=${encodeURIComponent(`Usuario: ${form.username}\nContraseña: ${form.password || resetPassword || editing?.tempPassword || ''}\nEntra con tu correo o usuario, esta contraseña y tu PIN.`)}` : undefined}
                     className={`rounded-2xl bg-white/10 px-3 py-2 text-sm ${(form.email || editing?.email) && (form.password || resetPassword || editing?.tempPassword) ? '' : 'pointer-events-none opacity-40'}`}
                   >
                     Enviar por correo
                   </a>
                 </div>
-                {editing?.debeCambiarPassword && (resetPassword || editing.tempPassword) && !form.password ? (
-                  <p className="text-sm text-cyan-200">Contraseña temporal activa: {resetPassword || editing.tempPassword}</p>
+                {(resetPassword || editing?.tempPassword) && !form.password ? (
+                  <p className="text-sm text-cyan-200">Contraseña actual para copiar: {resetPassword || editing?.tempPassword}</p>
                 ) : null}
-                <label className="flex items-center gap-2 text-sm text-slate-300">
-                  <input disabled={locked} type="checkbox" checked={form.mustChangePassword} onChange={(event) => setForm((current) => ({ ...current, mustChangePassword: event.target.checked }))} />
-                  Pedir cambiar contraseña al entrar por primera vez
-                </label>
               </div>
             ) : null}
             {editing ? (

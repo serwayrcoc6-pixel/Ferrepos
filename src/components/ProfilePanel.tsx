@@ -3,7 +3,7 @@ import { Camera, KeyRound, Mail, MapPin, Monitor, Moon, Phone, ShieldCheck, Sun,
 import { useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useSession } from '../context/SessionContext'
-import { updateOwnPreferences, updateOwnProfile } from '../db/admin'
+import { changeOwnPassword, updateOwnPreferences, updateOwnProfile } from '../db/admin'
 import { getSettings } from '../db/database'
 import { useObjectUrl } from '../hooks/useObjectUrl'
 import { compressProductPhoto } from '../lib/image'
@@ -52,6 +52,9 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
   const [currentPin, setCurrentPin] = useState('')
   const [newPin, setNewPin] = useState('')
   const [confirmPin, setConfirmPin] = useState('')
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -99,13 +102,22 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
 
   function handlePin() {
     void run(async () => {
-      if (!newPin.trim()) throw new Error('Escribe el nuevo PIN o contraseña.')
-      if (newPin !== confirmPin) throw new Error('La confirmación no coincide con el nuevo PIN o contraseña.')
+      if (!newPin.trim()) throw new Error('Escribe el nuevo PIN.')
+      if (newPin !== confirmPin) throw new Error('La confirmación no coincide con el nuevo PIN.')
       await updateOwnProfile({ name: user?.name ?? name, currentPin, newPin })
       setCurrentPin('')
       setNewPin('')
       setConfirmPin('')
-    }, 'PIN o contraseña actualizado. Úsalo en tu próximo ingreso.', 'No se pudo cambiar el PIN.')
+    }, 'PIN actualizado. Úsalo en tu próximo ingreso.', 'No se pudo cambiar el PIN.')
+  }
+
+  function handlePassword() {
+    void run(async () => {
+      await changeOwnPassword({ currentPassword, password: newPassword, confirm: confirmPassword })
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+    }, 'Contraseña actualizada en la nube. Ya puedes usarla para entrar.', 'No se pudo cambiar la contraseña.')
   }
 
   function handleRole(key: string) {
@@ -118,11 +130,21 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
 
   const pinForm = (
           <form className="grid gap-2 rounded-2xl bg-white/5 p-3" onSubmit={(event) => { event.preventDefault(); handlePin() }}>
-            <p className="flex items-center gap-2 text-sm font-medium"><KeyRound className="h-4 w-4 text-cyan-300" />Cambiar PIN o contraseña</p>
-            <input value={currentPin} onChange={(event) => setCurrentPin(event.target.value)} className="field" placeholder="PIN o contraseña actual" aria-label="PIN o contraseña actual" type="password" autoComplete="current-password" />
-            <input value={newPin} onChange={(event) => setNewPin(event.target.value)} className="field" placeholder="Nuevo PIN o contraseña" aria-label="Nuevo PIN o contraseña" type="password" autoComplete="new-password" />
-            <input value={confirmPin} onChange={(event) => setConfirmPin(event.target.value)} className="field" placeholder="Confirmar nuevo PIN o contraseña" aria-label="Confirmar nuevo PIN o contraseña" type="password" autoComplete="new-password" />
-            <button type="submit" disabled={busy} className="rounded-2xl bg-white/10 py-2.5 text-sm font-semibold disabled:opacity-60">Actualizar acceso</button>
+            <p className="flex items-center gap-2 text-sm font-medium"><KeyRound className="h-4 w-4 text-cyan-300" />Cambiar PIN</p>
+            <input value={currentPin} onChange={(event) => setCurrentPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="field" placeholder="PIN actual" aria-label="PIN actual" type="password" inputMode="numeric" autoComplete="current-password" />
+            <input value={newPin} onChange={(event) => setNewPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="field" placeholder="Nuevo PIN de 4 o 6 dígitos" aria-label="Nuevo PIN" type="password" inputMode="numeric" autoComplete="new-password" />
+            <input value={confirmPin} onChange={(event) => setConfirmPin(event.target.value.replace(/\D/g, '').slice(0, 6))} className="field" placeholder="Confirmar nuevo PIN" aria-label="Confirmar nuevo PIN" type="password" inputMode="numeric" autoComplete="new-password" />
+            <button type="submit" disabled={busy} className="rounded-2xl bg-white/10 py-2.5 text-sm font-semibold disabled:opacity-60">Actualizar PIN</button>
+          </form>
+  )
+
+  const passwordForm = (
+          <form className="grid gap-2 rounded-2xl bg-white/5 p-3" onSubmit={(event) => { event.preventDefault(); handlePassword() }}>
+            <p className="flex items-center gap-2 text-sm font-medium"><KeyRound className="h-4 w-4 text-cyan-300" />Cambiar mi contraseña</p>
+            <input value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} className="field" placeholder="Contraseña actual" aria-label="Contraseña actual" type="password" autoComplete="current-password" />
+            <input value={newPassword} onChange={(event) => setNewPassword(event.target.value)} className="field" placeholder="Nueva contraseña" aria-label="Nueva contraseña" type="password" autoComplete="new-password" />
+            <input value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className="field" placeholder="Confirmar nueva contraseña" aria-label="Confirmar nueva contraseña" type="password" autoComplete="new-password" />
+            <button type="submit" disabled={busy} className="rounded-2xl bg-cyan-400 py-2.5 text-sm font-semibold text-slate-950 disabled:opacity-60">Guardar contraseña</button>
           </form>
   )
 
@@ -220,6 +242,7 @@ export function ProfilePanel({ wide = false }: { wide?: boolean }) {
             ))}
           </div>
         </section>
+        {passwordForm}
         {pinForm}
         </div>
       </div>
